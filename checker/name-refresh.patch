@@ -1,0 +1,69 @@
+diff --git a/xray/utils.go b/xray/utils.go
+index f9ec845..ce07dad 100644
+--- a/xray/utils.go
++++ b/xray/utils.go
+@@ -2,6 +2,7 @@ package xray
+ 
+ import (
+ 	"sort"
++	"strconv"
+ 	"strings"
+ 
+ 	"xray-checker/models"
+@@ -19,8 +20,14 @@ func PrepareProxyConfigs(proxies []*models.ProxyConfig) {
+ // configSignature combines a proxy's connection-identity hash with a fingerprint
+ // of its custom metricsLabels, so a change to labels alone (same connection) is
+ // still detected as a subscription change and triggers a refresh (#124).
++// rwmon: the name, sub_name and group_name labels are part of the signature too.
++// A host renamed in the panel keeps its address and stable_id; without them the
++// rename went unnoticed ("no changes") and /metrics kept the old name until restart.
+ func configSignature(cfg *models.ProxyConfig) string {
+ 	base := cfg.GenerateStableID()
++	for _, v := range []string{cfg.Name, cfg.SubName, cfg.GroupName} {
++		base += "\x1d" + strconv.Quote(v)
++	}
+ 	if len(cfg.MetricsLabels) == 0 {
+ 		return base
+ 	}
+diff --git a/xray/utils_test.go b/xray/utils_test.go
+index 020f612..14e74bc 100644
+--- a/xray/utils_test.go
++++ b/xray/utils_test.go
+@@ -50,3 +50,37 @@ func TestIsConfigsEqual_DetectsMetricsLabelChange(t *testing.T) {
+ 		t.Errorf("different server must be detected as a change")
+ 	}
+ }
++
++// rwmon: a host renamed in the panel keeps its connection (address, port, credentials),
++// so its stable_id is unchanged. The rename must still count as a change, otherwise
++// /metrics keeps the old name label until restart and alerts joined on name fire.
++func TestIsConfigsEqual_DetectsRename(t *testing.T) {
++	named := func(name, sub, group string) *models.ProxyConfig {
++		p := trojan("1.1.1.1", nil)
++		p.Name, p.SubName, p.GroupName = name, sub, group
++		return p
++	}
++	old := []*models.ProxyConfig{named("Moscow 1", "sub", "grp")}
++
++	if !IsConfigsEqual(old, []*models.ProxyConfig{named("Moscow 1", "sub", "grp")}) {
++		t.Errorf("same name and connection must stay equal (no needless Xray restart)")
++	}
++	if IsConfigsEqual(old, []*models.ProxyConfig{named("Russia 1", "sub", "grp")}) {
++		t.Errorf("a renamed proxy with the same connection must be detected as a change")
++	}
++	if IsConfigsEqual(old, []*models.ProxyConfig{named("Moscow 1", "sub2", "grp")}) {
++		t.Errorf("a changed sub_name must be detected as a change")
++	}
++	if IsConfigsEqual(old, []*models.ProxyConfig{named("Moscow 1", "sub", "grp2")}) {
++		t.Errorf("a changed group_name must be detected as a change")
++	}
++	// Two connections swapping names: the set of names is the same,
++	// but each connection now carries the other name.
++	a, b := named("A", "", ""), named("B", "", "")
++	b.Server = "2.2.2.2"
++	a2, b2 := named("B", "", ""), named("A", "", "")
++	b2.Server = "2.2.2.2"
++	if IsConfigsEqual([]*models.ProxyConfig{a, b}, []*models.ProxyConfig{a2, b2}) {
++		t.Errorf("names swapped between two connections must be detected as a change")
++	}
++}
