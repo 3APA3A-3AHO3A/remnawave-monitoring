@@ -66,7 +66,7 @@ Everything starts with a single `docker compose` and listens on `127.0.0.1` only
 - Host checks are done by [xray-checker](https://github.com/kutovoys/xray-checker). The image is built locally from v1.3.1 with five small patches (see [`checker/Dockerfile`](checker/Dockerfile)):
   - Hysteria2 with Salamander `packetSize` support;
   - retries: a single random failure (e.g. a dropped WARP connection) is not counted as an outage;
-  - renaming a host in the panel is picked up on its own, without a restart, within ~15 minutes (reporter refreshes the host list every 10 minutes, xray-checker re-reads it every 5) — sooner than the “Hosts are not checked” alert fires (20 minutes): metrics, alerts and the dashboard get the new name;
+  - any change of a host in the panel is picked up on its own, without a restart: a rename as well as transport and masking (finalmask — salamander `packetSize`, port hopping; sni, path, xhttp extra). xray-checker compares the new subscription with the old one by the whole host config, not only by address, port and UUID. On the monitoring server — within ~15 minutes (reporter refreshes the host list every 10 minutes, xray-checker re-reads it every 5), sooner than the “Hosts are not checked” alert fires (20 minutes); on the probes in Russia — within a couple of minutes;
   - the exit IP and the failure reason in metrics (`xray_proxy_exit_ip`, `xray_proxy_error_code`): the IP shows that a request went out directly, bypassing WARP or Psiphon, and the reason (timeout, closed connection, refused, TLS, DNS) goes into the alert message;
   - an adapter to the new libxray API — to build with current xray-core and libraries free of known vulnerabilities.
 

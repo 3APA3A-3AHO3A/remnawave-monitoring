@@ -1,35 +1,171 @@
+diff --git a/subscription/config_refresh_test.go b/subscription/config_refresh_test.go
+new file mode 100644
+index 0000000..cae68b7
+--- /dev/null
++++ b/subscription/config_refresh_test.go
+@@ -0,0 +1,80 @@
++package subscription
++
++import (
++	"fmt"
++	"net/url"
++	"testing"
++
++	"xray-checker/models"
++	"xray-checker/xray"
++)
++
++// rwmon: the same subscription where only the finalmask of a Hysteria host changes must
++// be reported as changed, so the checker rebuilds the Xray config without a restart —
++// both for Xray JSON (what reporter writes for the probes) and for links.
++
++func parseSub(t *testing.T, data string) []*models.ProxyConfig {
++	t.Helper()
++	res, err := NewParser().Parse(data)
++	if err != nil {
++		t.Fatalf("parse: %v", err)
++	}
++	if len(res.Configs) != 1 {
++		t.Fatalf("expected 1 proxy, got %d", len(res.Configs))
++	}
++	return res.Configs
++}
++
++func hysteriaJSON(packetSize string) string {
++	ps := ""
++	if packetSize != "" {
++		ps = fmt.Sprintf(`,"packetSize":%q`, packetSize)
++	}
++	return fmt.Sprintf(`[{"remarks":"🇸🇪 Hysteria","outbounds":[
++{"protocol":"hysteria","tag":"proxy","settings":{"version":2,"address":"1.2.3.4","port":443,"auth":"secret"},
++ "streamSettings":{"network":"hysteria","security":"tls","tlsSettings":{"serverName":"hy.example.com"},
++  "hysteriaSettings":{"version":2,"auth":"secret"},
++  "finalmask":{"udp":[{"type":"salamander","settings":{"password":"obfs"%s}}]}}},
++{"protocol":"freedom","tag":"direct"}]}]`, ps)
++}
++
++func hysteriaLink(packetSize string) string {
++	link := "hysteria2://secret@1.2.3.4:443?sni=hy.example.com&obfs=salamander&obfs-password=obfs"
++	if packetSize != "" {
++		fm := fmt.Sprintf(`{"udp":[{"type":"salamander","settings":{"password":"obfs","packetSize":%q}}]}`, packetSize)
++		link += "&fm=" + url.QueryEscape(fm)
++	}
++	return link + "#Hysteria"
++}
++
++func TestFinalmaskChangeIsSubscriptionChange(t *testing.T) {
++	for _, src := range []struct {
++		name string
++		sub  func(string) string
++	}{{"xray json", hysteriaJSON}, {"link", hysteriaLink}} {
++		t.Run(src.name, func(t *testing.T) {
++			running := parseSub(t, src.sub("900-1400"))
++			if running[0].HysteriaObfsPacketSize != "900-1400" {
++				t.Fatalf("packetSize not parsed: %q", running[0].HysteriaObfsPacketSize)
++			}
++			xray.PrepareProxyConfigs(running) // as the running checker holds them
++
++			if !xray.IsConfigsEqual(running, parseSub(t, src.sub("900-1400"))) {
++				t.Errorf("unchanged subscription must not trigger a refresh")
++			}
++			removed := parseSub(t, src.sub(""))
++			if removed[0].HysteriaObfsPacketSize != "" {
++				t.Fatalf("packetSize must be gone, got %q", removed[0].HysteriaObfsPacketSize)
++			}
++			if removed[0].GenerateStableID() != running[0].GenerateStableID() {
++				t.Fatalf("test premise: the connection identity must stay the same")
++			}
++			if xray.IsConfigsEqual(running, removed) {
++				t.Errorf("finalmask packetSize removed: the checker must refresh this host")
++			}
++			if xray.IsConfigsEqual(running, parseSub(t, src.sub("1200"))) {
++				t.Errorf("finalmask packetSize changed: the checker must refresh this host")
++			}
++		})
++	}
++}
 diff --git a/xray/utils.go b/xray/utils.go
-index f9ec845..ce07dad 100644
+index f9ec845..f7ab55f 100644
 --- a/xray/utils.go
 +++ b/xray/utils.go
-@@ -2,6 +2,7 @@ package xray
+@@ -1,8 +1,9 @@
+ package xray
  
  import (
- 	"sort"
-+	"strconv"
- 	"strings"
+-	"sort"
+-	"strings"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
  
  	"xray-checker/models"
-@@ -19,8 +20,14 @@ func PrepareProxyConfigs(proxies []*models.ProxyConfig) {
- // configSignature combines a proxy's connection-identity hash with a fingerprint
- // of its custom metricsLabels, so a change to labels alone (same connection) is
- // still detected as a subscription change and triggers a refresh (#124).
-+// rwmon: the name, sub_name and group_name labels are part of the signature too.
-+// A host renamed in the panel keeps its address and stable_id; without them the
-+// rename went unnoticed ("no changes") and /metrics kept the old name until restart.
+ )
+@@ -16,28 +17,25 @@ func PrepareProxyConfigs(proxies []*models.ProxyConfig) {
+ 	models.AssignStableIDs(proxies)
+ }
+ 
+-// configSignature combines a proxy's connection-identity hash with a fingerprint
+-// of its custom metricsLabels, so a change to labels alone (same connection) is
+-// still detected as a subscription change and triggers a refresh (#124).
++// configSignature fingerprints a proxy's whole parsed config.
++// rwmon: upstream compared only the connection identity (stable_id: address, port,
++// credentials) plus metricsLabels, so any other edit in the panel — a rename, or a
++// transport/mask change such as Hysteria finalmask (salamander packetSize, port
++// hopping), sni, path or xhttp extra — was reported as "no changes" and the checker
++// kept probing with the old Xray config (false failures) or the old name in /metrics
++// until restart. The Xray outbound is generated from these fields only, so hashing all
++// of them covers every change of the final config, for link and Xray JSON sources alike.
++// Index and StableID are set by the checker itself after parsing and are left out.
  func configSignature(cfg *models.ProxyConfig) string {
- 	base := cfg.GenerateStableID()
-+	for _, v := range []string{cfg.Name, cfg.SubName, cfg.GroupName} {
-+		base += "\x1d" + strconv.Quote(v)
-+	}
- 	if len(cfg.MetricsLabels) == 0 {
- 		return base
+-	base := cfg.GenerateStableID()
+-	if len(cfg.MetricsLabels) == 0 {
+-		return base
++	c := *cfg
++	c.Index = 0
++	c.StableID = ""
++	b, err := json.Marshal(&c) // map keys are sorted, so the encoding is deterministic
++	if err != nil {
++		return cfg.GenerateStableID()
  	}
+-	keys := make([]string, 0, len(cfg.MetricsLabels))
+-	for k := range cfg.MetricsLabels {
+-		keys = append(keys, k)
+-	}
+-	sort.Strings(keys)
+-	var sb strings.Builder
+-	sb.WriteString(base)
+-	for _, k := range keys {
+-		sb.WriteString("\x1f")
+-		sb.WriteString(k)
+-		sb.WriteString("\x1e")
+-		sb.WriteString(cfg.MetricsLabels[k])
+-	}
+-	return sb.String()
++	sum := sha256.Sum256(b)
++	return hex.EncodeToString(sum[:])
+ }
+ 
+ func IsConfigsEqual(old, new []*models.ProxyConfig) bool {
+@@ -45,10 +43,10 @@ func IsConfigsEqual(old, new []*models.ProxyConfig) bool {
+ 		return false
+ 	}
+ 
+-	// Compare on the content signature (connection hash + custom-label fingerprint),
+-	// not the assigned StableID which may carry a collision suffix, so the comparison
+-	// is independent of dedup ordering and detects genuine subscription changes —
+-	// including a custom-label edit on an otherwise-unchanged proxy.
++	// Compare on the content signature (a hash of the whole parsed config), not the
++	// assigned StableID which may carry a collision suffix, so the comparison is
++	// independent of dedup ordering and detects any change of a proxy's config —
++	// a custom-label edit, a rename or a transport/finalmask change.
+ 	oldCounts := make(map[string]int, len(old))
+ 	newCounts := make(map[string]int, len(new))
+ 
 diff --git a/xray/utils_test.go b/xray/utils_test.go
-index 020f612..14e74bc 100644
+index 020f612..e01bc7f 100644
 --- a/xray/utils_test.go
 +++ b/xray/utils_test.go
-@@ -50,3 +50,37 @@ func TestIsConfigsEqual_DetectsMetricsLabelChange(t *testing.T) {
+@@ -50,3 +50,82 @@ func TestIsConfigsEqual_DetectsMetricsLabelChange(t *testing.T) {
  		t.Errorf("different server must be detected as a change")
  	}
  }
@@ -65,5 +201,50 @@ index 020f612..14e74bc 100644
 +	b2.Server = "2.2.2.2"
 +	if IsConfigsEqual([]*models.ProxyConfig{a, b}, []*models.ProxyConfig{a2, b2}) {
 +		t.Errorf("names swapped between two connections must be detected as a change")
++	}
++}
++
++// rwmon: any change of a proxy's config that reaches the Xray outbound must count as a
++// subscription change, not only the connection identity. 02.12.2026 removing Hysteria
++// salamander packetSize in the panel left the checker probing with the old mask (EOF on
++// every Hysteria host) until restart.
++func TestIsConfigsEqual_DetectsTransportAndMaskChanges(t *testing.T) {
++	hy := func() *models.ProxyConfig {
++		return &models.ProxyConfig{
++			Protocol: "hysteria", Server: "1.2.3.4", Port: 443, Name: "Hy", Security: "tls", SNI: "hy.example.com",
++			HysteriaAuth: "secret", HysteriaObfs: "salamander", HysteriaObfsPassword: "obfs",
++			HysteriaObfsPacketSize: "900-1400",
++		}
++	}
++	old := []*models.ProxyConfig{hy()}
++	if !IsConfigsEqual(old, []*models.ProxyConfig{hy()}) {
++		t.Fatalf("identical configs must stay equal (no needless Xray restart)")
++	}
++
++	// Index and StableID are assigned by the checker, not by the panel: no change.
++	prepared := []*models.ProxyConfig{hy()}
++	PrepareProxyConfigs(prepared)
++	prepared[0].Index = 7
++	if !IsConfigsEqual(prepared, []*models.ProxyConfig{hy()}) {
++		t.Errorf("Index/StableID set by the checker must not count as a change")
++	}
++
++	changes := map[string]func(p *models.ProxyConfig){
++		"finalmask packetSize removed": func(p *models.ProxyConfig) { p.HysteriaObfsPacketSize = "" },
++		"finalmask packetSize changed": func(p *models.ProxyConfig) { p.HysteriaObfsPacketSize = "1200" },
++		"salamander password":          func(p *models.ProxyConfig) { p.HysteriaObfsPassword = "other" },
++		"port hopping":                 func(p *models.ProxyConfig) { p.HysteriaPorts = "20000-30000" },
++		"sni":                          func(p *models.ProxyConfig) { p.SNI = "other.example.com" },
++		"path":                         func(p *models.ProxyConfig) { p.Path = "/x" },
++		"xhttp extra":                  func(p *models.ProxyConfig) { p.RawXhttpSettings = `{"extra":{"xPaddingBytes":"100-1000"}}` },
++		"alpn":                         func(p *models.ProxyConfig) { p.ALPN = []string{"h3"} },
++		"metrics label":                func(p *models.ProxyConfig) { p.MetricsLabels = map[string]string{"k": "v"} },
++	}
++	for name, change := range changes {
++		p := hy()
++		change(p)
++		if IsConfigsEqual(old, []*models.ProxyConfig{p}) {
++			t.Errorf("%s must be detected as a subscription change", name)
++		}
 +	}
 +}
