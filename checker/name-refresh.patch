@@ -1,9 +1,9 @@
 diff --git a/subscription/config_refresh_test.go b/subscription/config_refresh_test.go
 new file mode 100644
-index 0000000..cae68b7
+index 0000000..3e817c9
 --- /dev/null
 +++ b/subscription/config_refresh_test.go
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,92 @@
 +package subscription
 +
 +import (
@@ -82,6 +82,18 @@ index 0000000..cae68b7
 +				t.Errorf("finalmask packetSize changed: the checker must refresh this host")
 +			}
 +		})
++	}
++}
++
++// rwmon: libXray fills packetSize 0 for a hysteria2:// link without it; 0 is "not set".
++func TestRangeStringZeroIsUnset(t *testing.T) {
++	for raw, want := range map[string]string{
++		`0`: "", `"0"`: "", `"0-0"`: "", `null`: "", ``: "",
++		`1200`: "1200", `"900-1400"`: "900-1400", `" 900-1400 "`: "900-1400",
++	} {
++		if got := rangeString([]byte(raw)); got != want {
++			t.Errorf("rangeString(%s) = %q, want %q", raw, got, want)
++		}
 +	}
 +}
 diff --git a/xray/utils.go b/xray/utils.go

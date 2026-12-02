@@ -13,7 +13,7 @@ index bf466c8..588d138 100644
  	// WireGuard fields (Server/Port hold the peer endpoint).
  	WGPrivateKey    string
 diff --git a/subscription/parser.go b/subscription/parser.go
-index f23afc8..e9073a8 100644
+index f23afc8..ae033ec 100644
 --- a/subscription/parser.go
 +++ b/subscription/parser.go
 @@ -184,11 +184,13 @@ type libXrayMask struct {
@@ -82,7 +82,7 @@ index f23afc8..e9073a8 100644
  	if orig, ok := originalData[key]; ok {
  		if pc.Encryption == "" || pc.Encryption == "none" {
  			if orig.Encryption != "" {
-@@ -1548,3 +1566,49 @@ func (p *Parser) parseSingleConfigFile(data []byte, startIndex int) ([]*models.P
+@@ -1548,3 +1566,56 @@ func (p *Parser) parseSingleConfigFile(data []byte, startIndex int) ([]*models.P
  
  	return nil, fmt.Errorf("unsupported config format")
  }
@@ -94,9 +94,16 @@ index f23afc8..e9073a8 100644
 +	}
 +	var s string
 +	if err := json.Unmarshal(raw, &s); err == nil {
-+		return strings.TrimSpace(s)
++		s = strings.TrimSpace(s)
++	} else {
++		s = strings.TrimSpace(string(raw))
 +	}
-+	return strings.TrimSpace(string(raw))
++	// libXray fills packetSize 0 for a hysteria2:// link without it: 0 means "not set"
++	// and must not reach the Xray config as a packet size.
++	if s == "0" || s == "0-0" {
++		return ""
++	}
++	return s
 +}
 +
 +// applyHysteriaFinalMask reads Salamander settings from the "fm" link query.
