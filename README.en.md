@@ -63,9 +63,10 @@ flowchart LR
 Everything starts with a single `docker compose` and listens on `127.0.0.1` only: the `config` container builds the Prometheus, Grafana and checker configs from `config.toml`, Grafana is exposed through nginx. The only port open to the outside is the one for probes from Russia (9116, HTTPS with the probe's password) — if there are probes. Probes are installed separately, from the `probe/` folder.
 
 - `reporter` gets all panel data through the API with a token, so a second panel needs neither its own domain nor access to its `/metrics`.
-- Host checks are done by [xray-checker](https://github.com/kutovoys/xray-checker). The image is built locally from v1.3.1 with four small patches (see [`checker/Dockerfile`](checker/Dockerfile)):
+- Host checks are done by [xray-checker](https://github.com/kutovoys/xray-checker). The image is built locally from v1.3.1 with five small patches (see [`checker/Dockerfile`](checker/Dockerfile)):
   - Hysteria2 with Salamander `packetSize` support;
   - retries: a single random failure (e.g. a dropped WARP connection) is not counted as an outage;
+  - renaming a host in the panel is picked up on its own, without a restart, within ~15 minutes (reporter refreshes the host list every 10 minutes, xray-checker re-reads it every 5) — sooner than the “Hosts are not checked” alert fires (20 minutes): metrics, alerts and the dashboard get the new name;
   - the exit IP and the failure reason in metrics (`xray_proxy_exit_ip`, `xray_proxy_error_code`): the IP shows that a request went out directly, bypassing WARP or Psiphon, and the reason (timeout, closed connection, refused, TLS, DNS) goes into the alert message;
   - an adapter to the new libxray API — to build with current xray-core and libraries free of known vulnerabilities.
 
