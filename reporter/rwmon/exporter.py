@@ -510,7 +510,7 @@ def host_lines(hosts, lines, panels=(), node_ips=None, state=None, by_panel=None
         labels['entry'] = '1' if h.get('entry') else '0'     # есть отдельная проверка «через вход»
         labels['ru'] = '1' if h.get('ru') else '0'           # проверяется из РФ
         target = host_exit(h, panels, node_ips, state)
-        if target:                    # в алерте: «LTE 3 · Резерв → CDN 1 · Основная»
+        if target:                    # в алерте: «Relay 1 · Резерв → Node 1 · Основная»
             labels['exit'] = target
         lines.add('rwmon_host', labels, 1)
 

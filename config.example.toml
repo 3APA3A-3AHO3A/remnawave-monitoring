@@ -61,7 +61,7 @@ title = "WARP"
 url = "https://icanhazip.com"              # домен из geosite:category-ip-geo-detect → WARP
 egress = "other"
 # egress_asn = [13335]                     # строже: выход именно через Cloudflare
-# profiles = ["Default Vless EU"]
+# profiles = ["Default"]
 
 [[check]]
 id = "psiphon"
@@ -69,14 +69,14 @@ title = "Psiphon"
 url = "http://ip-api.com/line/?fields=query"   # правило ноды ip-api.com → Psiphon
 egress = "other"
 alert = "Через ноду не работает Psiphon: Gemini на этой ноде не открывается."
-# profiles = ["Default Vless EU"]
+# profiles = ["Default"]
 
 # [[check]]
 # id = "usa"
 # title = "Каскад в США"
 # url = "https://icanhazip.com"
 # egress_country = ["US"]
-# hosts = ["🇺🇸 Америка"]
+# hosts = ["🇺🇸 USA"]
 
 [alerts]
 # «Клиенты пропали»: за прошлый час в среднем было не меньше N человек,
@@ -201,9 +201,9 @@ host_tag_lite = "MONITORING_LITE"  # только проверка хоста (L
 # host_suffix = ""               # подпись к названиям хостов; у первой панели пусто
 exclude_nodes = []               # не следить за нодами (имена или теги нод); выключенные в панели скрываются сами
 geocheck_exclude = []            # не запускать на них GeoCheck
-# Куда ведёт хост — дописывается в алерт: «LTE 3 → CDN 1». Если адрес хоста совпадает с IP ноды
+# Куда ведёт хост — дописывается в алерт: «Relay 1 → Node 1». Если адрес хоста совпадает с IP ноды
 # (в любой панели), нода находится сама; руками — для хостов через Cloudflare или промежуточный сервер.
-# host_exit = { "LTE 1" = "CDN 1", "LTE 3" = "CDN 1" }
+# host_exit = { "Relay 1" = "Node 1", "Relay 2" = "Node 1" }
 # headers = { "Cookie" = "..." } # если панель закрыта дополнительной защитой
 # Точный трафик по аутбаундам (нужен для алерта «аутбаунд не отвечает»):
 # /metrics самой панели — METRICS_PORT и METRICS_USER/METRICS_PASS из .env панели.
