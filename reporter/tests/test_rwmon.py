@@ -99,8 +99,8 @@ class GeocheckTest(unittest.TestCase):
 
     def test_pick_nodes(self):
         nodes = [
-            {'uuid': '1', 'name': 'Poland 1', 'isConnected': True, 'tags': []},
-            {'uuid': '2', 'name': 'Moscow 1', 'isConnected': True, 'tags': ['RU-LIMIT']},
+            {'uuid': '1', 'name': 'PL 1', 'isConnected': True, 'tags': []},
+            {'uuid': '2', 'name': 'RU 1', 'isConnected': True, 'tags': ['RU-LIMIT']},
             {'uuid': '3', 'name': 'Off', 'isConnected': False},
             {'uuid': '4', 'name': 'Disabled', 'isConnected': True, 'isDisabled': True},
         ]
@@ -155,18 +155,18 @@ class LinksTest(unittest.TestCase):
 
     def test_select(self):
         raw = [
-            {'finalRemark': 'Poland 1', 'metadata': {'remark': 'Poland 1', 'tags': ['BALANCER', 'MONITORING']}},
-            {'finalRemark': 'LTE 1', 'metadata': {'remark': 'LTE 1', 'tags': ['LTE']}},
+            {'finalRemark': 'PL 1', 'metadata': {'remark': 'PL 1', 'tags': ['BALANCER', 'MONITORING']}},
+            {'finalRemark': 'Relay 1', 'metadata': {'remark': 'Relay 1', 'tags': ['RELAY']}},
             {'finalRemark': 'Sweden 1', 'metadata': {'remark': 'Sweden 1', 'tags': ['MONITORING']}},
             {'finalRemark': 'Old', 'metadata': {'remark': 'Old', 'tags': ['MONITORING'], 'isDisabled': True}},
-            {'finalRemark': 'LTE 2 ост: 5 ГБ', 'metadata': {'remark': 'LTE 2 ост: {{TRAFFIC_LEFT}}',
+            {'finalRemark': 'Relay 2 ост: 5 ГБ', 'metadata': {'remark': 'Relay 2 ост: {{TRAFFIC_LEFT}}',
                                                              'tags': ['MONITORING']}},
         ]
-        sub = [sub_config('Poland 1', vless('1.1.1.1')), sub_config('LTE 1', vless('2.2.2.2')),
-               sub_config('LTE 2 ост: 5 ГБ', vless('3.3.3.3')), 'мусор']
+        sub = [sub_config('PL 1', vless('1.1.1.1')), sub_config('Relay 1', vless('2.2.2.2')),
+               sub_config('Relay 2 ост: 5 ГБ', vless('3.3.3.3')), 'мусор']
         pairs, missing = links.select_hosts(raw, sub, 'MONITORING')
         self.assertEqual([(links.server_of(ob), name) for ob, name in pairs],
-                         [(('1.1.1.1', 443), 'Poland 1'), (('3.3.3.3', 443), 'LTE 2 ост: {{TRAFFIC_LEFT}}')])
+                         [(('1.1.1.1', 443), 'PL 1'), (('3.3.3.3', 443), 'Relay 2 ост: {{TRAFFIC_LEFT}}')])
         self.assertEqual(missing, ['Sweden 1'])                # скрыт или исключён из JSON
 
     def test_combine(self):
@@ -174,20 +174,20 @@ class LinksTest(unittest.TestCase):
         main, res = cfg.panels
         per_panel = [
             (main, [{'outbound': vless('1.1.1.1', fp='chrome'), 'host': 'Швеция 1', 'lite': False},
-                    {'outbound': vless('2.2.2.2'), 'host': 'LTE 1', 'lite': True}]),
+                    {'outbound': vless('2.2.2.2'), 'host': 'Relay 1', 'lite': True}]),
             (res, [{'outbound': vless('1.1.1.1', uid='v', fp='edge'), 'host': 'Швеция 1', 'lite': False},
-                   {'outbound': vless('2.2.2.2'), 'host': 'LTE 1', 'lite': False},
+                   {'outbound': vless('2.2.2.2'), 'host': 'Relay 1', 'lite': False},
                    {'outbound': vless('3.3.3.3'), 'host': 'Швеция 1', 'lite': False}]),
         ]
         checks, hosts = links.combine(per_panel)
-        self.assertEqual([c['name'] for c in checks], ['Швеция 1', 'LTE 1', 'Швеция 1 · Резерв'])
+        self.assertEqual([c['name'] for c in checks], ['Швеция 1', 'Relay 1', 'Швеция 1 · Резерв'])
         self.assertFalse(checks[1]['lite'])              # в резерве полный — проверяем полностью
         self.assertEqual(checks[0]['config']['remarks'], 'Швеция 1')
         self.assertEqual([o['tag'] for o in checks[0]['config']['outbounds']], ['proxy'])
         self.assertEqual(checks[0]['address'], '1.1.1.1:443')
         self.assertEqual([(h['panel'], h['host'], h['name']) for h in hosts], [
-            ('main', 'Швеция 1', 'Швеция 1'), ('main', 'LTE 1', 'LTE 1'),
-            ('reserve', 'Швеция 1', 'Швеция 1'), ('reserve', 'LTE 1', 'LTE 1'),
+            ('main', 'Швеция 1', 'Швеция 1'), ('main', 'Relay 1', 'Relay 1'),
+            ('reserve', 'Швеция 1', 'Швеция 1'), ('reserve', 'Relay 1', 'Relay 1'),
             ('reserve', 'Швеция 1', 'Швеция 1 · Резерв')])
         self.assertTrue(hosts[1]['lite'])
         # одинаковое название у разных хостов одной панели
@@ -198,15 +198,15 @@ class LinksTest(unittest.TestCase):
     def test_host_skips(self):
         p = make_cfg().panels[0]
         raw = [
-            {'finalRemark': 'Москва 1', 'metadata': {'remark': 'Москва 1',
+            {'finalRemark': 'РФ 1', 'metadata': {'remark': 'РФ 1',
                                                       'tags': ['MONITORING', 'MONITORING_NO_PSIPHON']}},
             {'finalRemark': 'Бэкап', 'metadata': {'remark': 'Бэкап',
                                                    'tags': ['MONITORING', 'MONITORING_NO_WARP', 'MONITORING_NO_PSIPHON']}},
-            {'finalRemark': 'Poland 1', 'metadata': {'remark': 'Poland 1', 'tags': ['MONITORING']}},
+            {'finalRemark': 'PL 1', 'metadata': {'remark': 'PL 1', 'tags': ['MONITORING']}},
         ]
         rc = make_cfg().route_checks
         self.assertEqual(links.host_skips(raw, p.skip_tags(rc)),
-                         {'Москва 1': ['psiphon'], 'Бэкап': ['psiphon', 'warp']})
+                         {'РФ 1': ['psiphon'], 'Бэкап': ['psiphon', 'warp']})
         # свои имена тегов в config.toml (старые настройки панели)
         p.host_tag_no_psiphon = 'NOPSI'
         self.assertEqual(links.host_skips([{'finalRemark': 'X', 'metadata': {'remark': 'X', 'tags': ['NOPSI']}}],
@@ -217,22 +217,22 @@ class LinksTest(unittest.TestCase):
         main, res = cfg.panels
         rc = cfg.route_checks
         checks, hosts = links.combine([
-            (main, [{'outbound': vless('1.1.1.1'), 'host': 'Москва 1', 'lite': False, 'skip': ['psiphon']},
-                    {'outbound': vless('2.2.2.2'), 'host': 'Poland', 'lite': False, 'skip': []},
-                    {'outbound': vless('3.3.3.3'), 'host': 'LTE 1', 'lite': True, 'skip': []},
+            (main, [{'outbound': vless('1.1.1.1'), 'host': 'РФ 1', 'lite': False, 'skip': ['psiphon']},
+                    {'outbound': vless('2.2.2.2'), 'host': 'PL', 'lite': False, 'skip': []},
+                    {'outbound': vless('3.3.3.3'), 'host': 'Relay 1', 'lite': True, 'skip': []},
                     {'outbound': vless('4.4.4.4'), 'host': 'Old', 'lite': False}]),        # старый кэш без skip
-            (res, [{'outbound': vless('1.1.1.1', uid='r'), 'host': 'Москва 1', 'lite': False,
+            (res, [{'outbound': vless('1.1.1.1', uid='r'), 'host': 'РФ 1', 'lite': False,
                     'skip': ['psiphon']}]),
         ], rc)
         by = {c['name']: c['checks'] for c in checks}
-        self.assertEqual(by, {'Москва 1': {'warp'}, 'Poland': {'warp', 'psiphon'}, 'LTE 1': set(),
+        self.assertEqual(by, {'РФ 1': {'warp'}, 'PL': {'warp', 'psiphon'}, 'Relay 1': set(),
                               'Old': {'warp', 'psiphon'}})
         self.assertEqual([h['checks'] for h in hosts], [['warp'], ['psiphon', 'warp'], [], ['psiphon', 'warp'],
                                                          ['warp']])
         # одной панели Psiphon на общем хосте нужен — он проверяется
         checks, _ = links.combine([
-            (main, [{'outbound': vless('1.1.1.1'), 'host': 'Москва 1', 'lite': False, 'skip': ['psiphon']}]),
-            (res, [{'outbound': vless('1.1.1.1', uid='r'), 'host': 'Москва 1', 'lite': False, 'skip': []}]),
+            (main, [{'outbound': vless('1.1.1.1'), 'host': 'РФ 1', 'lite': False, 'skip': ['psiphon']}]),
+            (res, [{'outbound': vless('1.1.1.1', uid='r'), 'host': 'РФ 1', 'lite': False, 'skip': []}]),
         ], rc)
         self.assertEqual(checks[0]['checks'], {'warp', 'psiphon'})
 
@@ -242,9 +242,9 @@ class LinksTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             cfg.links_file = os.path.join(d, 'monitor.txt')
             cfg.links_file_xray = os.path.join(d, 'monitor-xray.txt')
-            entries = {main.id: [{'outbound': vless('1.1.1.1'), 'host': 'Москва 1', 'lite': False, 'skip': ['psiphon']},
-                                 {'outbound': vless('2.2.2.2'), 'host': 'Poland', 'lite': False, 'skip': []},
-                                 {'outbound': vless('3.3.3.3'), 'host': 'LTE 1', 'lite': True, 'skip': []}],
+            entries = {main.id: [{'outbound': vless('1.1.1.1'), 'host': 'РФ 1', 'lite': False, 'skip': ['psiphon']},
+                                 {'outbound': vless('2.2.2.2'), 'host': 'PL', 'lite': False, 'skip': []},
+                                 {'outbound': vless('3.3.3.3'), 'host': 'Relay 1', 'lite': True, 'skip': []}],
                        res.id: []}
             orig = links.panel_links
             links.panel_links = lambda rw, p, rc=(), **k: entries[p.id]
@@ -255,9 +255,9 @@ class LinksTest(unittest.TestCase):
             def names(f):
                 with open(os.path.join(d, f), encoding='utf-8') as fh:
                     return [c['remarks'] for c in json.load(fh)]
-            self.assertEqual(names('monitor-xray.txt'), ['Москва 1', 'Poland', 'LTE 1'])
-            self.assertEqual(names('monitor-warp.txt'), ['Москва 1', 'Poland'])
-            self.assertEqual(names('monitor-psiphon.txt'), ['Poland'])
+            self.assertEqual(names('monitor-xray.txt'), ['РФ 1', 'PL', 'Relay 1'])
+            self.assertEqual(names('monitor-warp.txt'), ['РФ 1', 'PL'])
+            self.assertEqual(names('monitor-psiphon.txt'), ['PL'])
 
     def test_alert_exprs_skip(self):
         self.assertIn('rwmon_host{primary="1", psiphon="1"}', render.host_checks('psiphon'))
@@ -295,17 +295,17 @@ class LinksTest(unittest.TestCase):
     def test_host_owner(self):
         cfg = make_cfg()
         main, res = cfg.panels
-        main.host_exit = {'LTE 3': 'CDN 1'}
-        by_panel = {'main': {'1.1.1.1': 'Russia MSK 1 · Основная', '7.7.7.7': 'CDN 1 · Основная'},
+        main.host_exit = {'Relay 3': 'Edge 1'}
+        by_panel = {'main': {'1.1.1.1': 'Russia MSK 1 · Основная', '7.7.7.7': 'Edge 1 · Основная'},
                     'reserve': {'9.9.9.9': 'Sweden 1 · Резерв'}}
         h = lambda panel, host, addr, name=None: {'panel': panel, 'panel_title': panel, 'host': host,
                                                   'name': name or host, 'lite': False, 'address': addr,
                                                   'checks': ['warp', 'psiphon']}
         hosts = [
-            h('main', 'Москва 1', '1.1.1.1:443'), h('reserve', 'Москва 1 · R', '1.1.1.1:443', 'Москва 1'),
+            h('main', 'РФ 1', '1.1.1.1:443'), h('reserve', 'РФ 1 · R', '1.1.1.1:443', 'РФ 1'),
             h('main', 'Швеция 1', '9.9.9.9:443'), h('reserve', 'Швеция 1 · R', '9.9.9.9:443', 'Швеция 1'),
             h('main', 'Только резерв', '9.9.9.9:8443'),       # нода резервной панели, хоста в резервной панели нет
-            h('main', 'LTE 3', 'cdn.example:443'),            # через Cloudflare: владелец по host_exit
+            h('main', 'Relay 3', 'cdn.example:443'),            # через Cloudflare: владелец по host_exit
             h('reserve', 'Чужой', '5.5.5.5:443'),             # нода не найдена — своя панель
         ]
         self.assertEqual(exporter.host_owner(hosts[5], cfg.panels, by_panel, {}), 'main')
@@ -315,13 +315,13 @@ class LinksTest(unittest.TestCase):
         rows = [l for l in lines.text().splitlines() if l.startswith('rwmon_host{')]
         got = {(r.split('host="')[1].split('"')[0], r.split('owner="')[1].split('"')[0],
                 r.split('primary="')[1].split('"')[0]) for r in rows}
-        self.assertEqual(got, {('Москва 1', 'main', '1'), ('Москва 1 · R', 'main', '0'),
+        self.assertEqual(got, {('РФ 1', 'main', '1'), ('РФ 1 · R', 'main', '0'),
                                ('Швеция 1', 'reserve', '0'), ('Швеция 1 · R', 'reserve', '1'),
-                               ('Только резерв', 'reserve', '1'), ('LTE 3', 'main', '1'), ('Чужой', 'reserve', '1')})
+                               ('Только резерв', 'reserve', '1'), ('Relay 3', 'main', '1'), ('Чужой', 'reserve', '1')})
         # без данных о нодах (панели ещё не опрошены) — как раньше: своя панель, первая строка
         lines = exporter.Lines()
         exporter.host_lines(hosts[:2], lines, cfg.panels)
-        self.assertIn('host="Москва 1 · R",name="Москва 1",lite="0",address="1.1.1.1:443",owner="main",primary="0"',
+        self.assertIn('host="РФ 1 · R",name="РФ 1",lite="0",address="1.1.1.1:443",owner="main",primary="0"',
                       lines.text())
 
     def test_connection_key(self):
@@ -511,7 +511,7 @@ class FakePanel:
         if self.fail:
             raise ApiError('нет ответа')
         return [
-            {'uuid': 'u1', 'name': 'Poland 1', 'countryCode': 'pl', 'isConnected': True, 'usersOnline': 7,
+            {'uuid': 'u1', 'name': 'PL 1', 'countryCode': 'pl', 'isConnected': True, 'usersOnline': 7,
              'address': '10.1.2.3', 'versions': {'xray': '25.1.30', 'node': '2.1.0'}, 'xrayUptime': 100,
              'system': {'info': {'cpus': 2, 'memoryTotal': 1000},
                         'stats': {'loadAvg': [1, 0.5, 0], 'memoryUsed': 250,
@@ -529,7 +529,7 @@ class FakePanel:
 
     def raw_metrics(self):
         return ('# TYPE remnawave_node_outbound_upload_bytes counter\n'
-                'remnawave_node_outbound_upload_bytes{node_uuid="u1",node_name="Poland 1",tag="WARP"} 524301\n'
+                'remnawave_node_outbound_upload_bytes{node_uuid="u1",node_name="PL 1",tag="WARP"} 524301\n'
                 'remnawave_node_online_users{node_uuid="u1"} 7\n')
 
     def stats(self):
@@ -563,7 +563,7 @@ class ExporterTest(unittest.TestCase):
         ok, text = self.collect(FakePanel())
         self.assertTrue(ok)
         self.assertIn('rwmon_panel_up{panel="main",panel_title="Основная"} 1', text)
-        self.assertIn('node_name="Poland 1",node="Poland 1",country="PL"} 1', text)
+        self.assertIn('node_name="PL 1",node="PL 1",country="PL"} 1', text)
         self.assertIn('rwmon_node_online_users{panel="main",panel_title="Основная",node_uuid="u4"} 0', text)
         self.assertIn('rwmon_node_cpu_load5{panel="main",panel_title="Основная",node_uuid="u1"} 0.25', text)
         self.assertIn('rwmon_node_memory_used_ratio{panel="main",panel_title="Основная",node_uuid="u1"} 0.25', text)
@@ -644,34 +644,34 @@ class ExporterTest(unittest.TestCase):
 
     def test_host_lines(self):
         lines = exporter.Lines()
-        exporter.host_lines([{'panel': 'main', 'panel_title': 'Основная', 'host': 'LTE 1', 'name': 'LTE 1',
+        exporter.host_lines([{'panel': 'main', 'panel_title': 'Основная', 'host': 'Relay 1', 'name': 'Relay 1',
                               'lite': True, 'address': '1.2.3.4:443'}], lines)
-        self.assertIn('rwmon_host{panel="main",panel_title="Основная",host="LTE 1",name="LTE 1",lite="1",'
+        self.assertIn('rwmon_host{panel="main",panel_title="Основная",host="Relay 1",name="Relay 1",lite="1",'
                       'address="1.2.3.4:443",owner="main",primary="1",warp="0",psiphon="0",entry="0",ru="0"} 1',
                       lines.text())
         # полный хост с тегом-исключением Psiphon; запись старого кэша без 'checks' — обе проверки
         lines = exporter.Lines()
-        exporter.host_lines([{'panel': 'main', 'panel_title': 'Основная', 'host': 'Москва 1', 'name': 'Москва 1',
+        exporter.host_lines([{'panel': 'main', 'panel_title': 'Основная', 'host': 'РФ 1', 'name': 'РФ 1',
                               'lite': False, 'address': '5.5.5.5:443', 'checks': ['warp']},
                              {'panel': 'main', 'panel_title': 'Основная', 'host': 'Old', 'name': 'Old',
                               'lite': False, 'address': '6.6.6.6:443'}], lines)
-        self.assertIn('host="Москва 1",name="Москва 1",lite="0",address="5.5.5.5:443",owner="main",primary="1",'
+        self.assertIn('host="РФ 1",name="РФ 1",lite="0",address="5.5.5.5:443",owner="main",primary="1",'
                       'warp="1",psiphon="0",entry="0",ru="0"} 1', lines.text())
         self.assertIn('host="Old",name="Old",lite="0",address="6.6.6.6:443",owner="main",primary="1",'
                       'warp="1",psiphon="1",entry="0",ru="0"} 1', lines.text())
 
     def test_host_exit(self):
         p = make_cfg().panels[0]
-        p.host_exit = {'LTE 3': 'CDN 1'}
+        p.host_exit = {'Relay 3': 'Edge 1'}
         hosts = [{'panel': 'main', 'panel_title': 'Основная', 'host': h, 'name': h, 'lite': False, 'address': a}
-                 for h, a in (('Poland', '1.2.3.4:443'), ('LTE 3', '9.9.9.9:20009'), ('Other', '8.8.8.8:443'))]
+                 for h, a in (('PL', '1.2.3.4:443'), ('Relay 3', '9.9.9.9:20009'), ('Other', '8.8.8.8:443'))]
         lines = exporter.Lines()
-        exporter.host_lines(hosts, lines, [p], {'1.2.3.4': 'Poland 1 · FixErrorVPN'}, {})
+        exporter.host_lines(hosts, lines, [p], {'1.2.3.4': 'PL 1 · Основная'}, {})
         text = lines.text()
-        self.assertIn('host="Poland",name="Poland",lite="0",address="1.2.3.4:443",owner="main",primary="1",'
-                      'warp="1",psiphon="1",entry="0",ru="0",exit="Poland 1 · FixErrorVPN"} 1', text)
-        self.assertIn('host="LTE 3",name="LTE 3",lite="0",address="9.9.9.9:20009",owner="main",primary="1",'
-                      'warp="1",psiphon="1",entry="0",ru="0",exit="CDN 1"} 1', text)
+        self.assertIn('host="PL",name="PL",lite="0",address="1.2.3.4:443",owner="main",primary="1",'
+                      'warp="1",psiphon="1",entry="0",ru="0",exit="PL 1 · Основная"} 1', text)
+        self.assertIn('host="Relay 3",name="Relay 3",lite="0",address="9.9.9.9:20009",owner="main",primary="1",'
+                      'warp="1",psiphon="1",entry="0",ru="0",exit="Edge 1"} 1', text)
         self.assertIn('host="Other",name="Other",lite="0",address="8.8.8.8:443",owner="main",primary="1",'
                       'warp="1",psiphon="1",entry="0",ru="0"} 1', text)
 
@@ -770,14 +770,14 @@ class DnsRetryTest(unittest.TestCase):
 
 class DailyTest(unittest.TestCase):
     def data(self, **over):
-        d = {'info': {('main', 'n1'): {'node_name': 'Poland 1', 'panel_title': 'Основная'}},
+        d = {'info': {('main', 'n1'): {'node_name': 'PL 1', 'panel_title': 'Основная'}},
              'offline': {('main', 'n1'): 1.0},
              'panel_down': {('main',): 4.0, ('reserve',): 12.0},
              'checks': [('main', '🇨🇦 Канада', 'ca', 'warp', 40.0), ('reserve', '🇨🇦 Канада', 'ca', 'warp', 40.0),
-                        ('main', '🇵🇱 Польша', 'pl', 'psiphon', 2.0)],
+                        ('main', '🇵🇱 PL', 'pl', 'psiphon', 2.0)],
              'states': [('main', '🇸🇪 Швеция 3', 'se', 3, 99.0), ('reserve', '🇸🇪 Швеция 2', 'se', 3, 99.0),
                         ('main', '🇨🇦 Канада', 'ca', 1, 1.0), ('reserve', '🇨🇦 Канада', 'ca', 1, 1.0)],
-             'probe_silent': {('msk-1',): 30.0, ('msk-2',): 2.0},
+             'probe_silent': {('ru-1',): 30.0, ('ru-2',): 2.0},
              'sites_down': {('Сайт',): 7.0}, 'sites_ru_down': {}}
         d.update(over)
         return d
@@ -789,11 +789,11 @@ class DailyTest(unittest.TestCase):
         self.assertIn('🇸🇪 Швеция 2 · Резерв / 🇸🇪 Швеция 3 · Основная — нода не отвечала, 1 ч 39 мин', text)
         self.assertIn('Резерв — API панели был недоступен, 12 мин', text)
         self.assertNotIn('Основная — API', text)                  # 4 мин — перезагрузка, не сбой
-        self.assertIn('Проба из РФ «msk-1» не присылала результаты — 30 мин', text)
-        self.assertNotIn('msk-2', text)                            # 2 мин — не в счёт
+        self.assertIn('Проба из РФ «ru-1» не присылала результаты — 30 мин', text)
+        self.assertNotIn('ru-2', text)                            # 2 мин — не в счёт
         self.assertIn('🌐 Сайт — не открывался, 7 мин', text)
         self.assertEqual(text.count('Канада'), 1)                  # две панели — одна строка
-        self.assertEqual(short, 3)                 # нода 1 мин, Польша 2 мин, Канада из РФ 1 мин
+        self.assertEqual(short, 3)                 # нода 1 мин, PL 2 мин, Канада из РФ 1 мин
 
     def test_build_text_only_short(self):
         d = self.data(checks=[], panel_down={}, probe_silent={}, sites_down={}, now={}, peak={}, traffic={},

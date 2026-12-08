@@ -41,7 +41,7 @@ class V33(unittest.TestCase):
         self.assertEqual(b.work_until(), 0)
         wins = bot.work_windows(b.cfg, time.time() - 86400)
         self.assertEqual(len(wins), 1)
-        b.on_alert(payload(alert(name='LTE 4', fp='other'), key='k2'))
+        b.on_alert(payload(alert(name='Relay 4', fp='other'), key='k2'))
         self.assertFalse(silent(b.fake.sent[-1][1]))           # работы кончились — снова со звуком
 
     def test_panel_restart_after_update_is_quiet(self):

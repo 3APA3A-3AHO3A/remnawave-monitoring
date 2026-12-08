@@ -15,8 +15,8 @@ from test_rwmon import make_cfg, vless                     # noqa: E402
 
 from rwmon import daily, exporter, feed, links, render     # noqa: E402
 
-PROBES = [{'name': 'msk-1', 'url': 'https://7.7.7.1:9115', 'user': 'rwmon', 'password': 'p1'},
-          {'name': 'msk-2', 'url': 'https://7.7.7.2:9115', 'user': 'rwmon', 'password': 'p2'}]
+PROBES = [{'name': 'ru-1', 'url': 'https://7.7.7.1:9115', 'user': 'rwmon', 'password': 'p1'},
+          {'name': 'ru-2', 'url': 'https://7.7.7.2:9115', 'user': 'rwmon', 'password': 'p2'}]
 
 
 def hysteria(host, port):
@@ -27,20 +27,20 @@ def hysteria(host, port):
 
 
 class Rw:
-    """Панель: хост LTE 3 ведёт через прокладку 9.9.9.9:20009 на CDN 1 (5.5.5.5:443, TLS),
-    LTE 1 — через CDN на inbound без шифрования (за nginx), Польша — прямо на ноду."""
+    """Панель: хост Relay 3 ведёт через прокладку 9.9.9.9:20009 на Edge 1 (5.5.5.5:443, TLS),
+    Relay 1 — через CDN на inbound без шифрования (за nginx), PL — прямо на ноду."""
     class panel:
         id, title = 'main', 'Основная'
 
     def hosts(self):
         return [
-            {'remark': 'LTE 3', 'nodes': ['n-cdn1'], 'inbound': {'configProfileInboundUuid': 'ib-hy'}},
-            {'remark': 'LTE 1', 'nodes': ['n-cdn1'], 'inbound': {'configProfileInboundUuid': 'ib-xhttp'}},
-            {'remark': 'Польша', 'nodes': [{'uuid': 'n-pl'}], 'inbound': {'configProfileInboundUuid': 'ib-vless'}},
+            {'remark': 'Relay 3', 'nodes': ['n-edge1'], 'inbound': {'configProfileInboundUuid': 'ib-hy'}},
+            {'remark': 'Relay 1', 'nodes': ['n-edge1'], 'inbound': {'configProfileInboundUuid': 'ib-xhttp'}},
+            {'remark': 'PL', 'nodes': [{'uuid': 'n-pl'}], 'inbound': {'configProfileInboundUuid': 'ib-vless'}},
         ]
 
     def nodes(self):
-        return [{'uuid': 'n-cdn1', 'address': '5.5.5.5'}, {'uuid': 'n-pl', 'address': '1.1.1.1'}]
+        return [{'uuid': 'n-edge1', 'address': '5.5.5.5'}, {'uuid': 'n-pl', 'address': '1.1.1.1'}]
 
     def config_profiles(self):
         return [{'uuid': 'p', 'name': 'CDN', 'inbounds': [
@@ -55,19 +55,19 @@ class RuTest(unittest.TestCase):
         self.assertEqual([p.host for p in cfg.probes], ['7.7.7.1', '7.7.7.2'])
         self.assertEqual(cfg.ru_port, 9116)
         self.assertFalse(cfg.ru_legacy)
-        self.assertTrue(make_cfg(ru={'via': ['Москва 1']}).ru_legacy)   # старый блок не ломает запуск
+        self.assertTrue(make_cfg(ru={'via': ['РФ 1']}).ru_legacy)   # старый блок не ломает запуск
         self.assertEqual(make_cfg(checks={'ru_port': 9200}).ru_port, 9200)
 
     def test_node_targets(self):
-        t = links.node_targets(Rw(), {'LTE 3', 'LTE 1', 'Польша'}, {})
-        # LTE 1 — inbound без шифрования (за nginx/CDN), напрямую не подключиться
-        self.assertEqual(t, {'LTE 3': ('5.5.5.5', 443), 'Польша': ('1.1.1.1', 443)})
+        t = links.node_targets(Rw(), {'Relay 3', 'Relay 1', 'PL'}, {})
+        # Relay 1 — inbound без шифрования (за nginx/CDN), напрямую не подключиться
+        self.assertEqual(t, {'Relay 3': ('5.5.5.5', 443), 'PL': ('1.1.1.1', 443)})
 
     def test_node_targets_no_right(self):
         class NoRight(Rw):
             def hosts(self):
                 raise RuntimeError('403')
-        self.assertEqual(links.node_targets(NoRight(), {'LTE 3'}, {}), {})
+        self.assertEqual(links.node_targets(NoRight(), {'Relay 3'}, {}), {})
 
     def test_panel_links_bypass(self):
         class Panel(Rw):
@@ -76,17 +76,17 @@ class RuTest(unittest.TestCase):
 
             def raw_subscription(self, short):
                 meta = lambda r, t: {'finalRemark': r, 'metadata': {'remark': r, 'tags': t}}
-                return {'resolvedProxyConfigs': [meta('LTE 3', ['MONITORING_LITE']), meta('Польша', ['MONITORING'])]}
+                return {'resolvedProxyConfigs': [meta('Relay 3', ['MONITORING_LITE']), meta('PL', ['MONITORING'])]}
 
             def json_subscription(self, short):
-                return [{'remarks': 'LTE 3', 'outbounds': [hysteria('9.9.9.9', 20009)]},
-                        {'remarks': 'Польша', 'outbounds': [vless('1.1.1.1')]}]
+                return [{'remarks': 'Relay 3', 'outbounds': [hysteria('9.9.9.9', 20009)]},
+                        {'remarks': 'PL', 'outbounds': [vless('1.1.1.1')]}]
         p = make_cfg().panels[0]
         entries = {e['host']: e for e in links.panel_links(Panel(), p, bypass=True, state={})}
-        # LTE 3 ведёт через прокладку — напрямую на CDN 1; Польша и так ведёт на ноду
-        self.assertEqual(links.server_of(entries['LTE 3']['direct']), ('5.5.5.5', 443))
-        self.assertNotIn('direct', entries['Польша'])
-        self.assertNotIn('direct', {e['host']: e for e in links.panel_links(Panel(), p)}['LTE 3'])
+        # Relay 3 ведёт через прокладку — напрямую на Edge 1; PL и так ведёт на ноду
+        self.assertEqual(links.server_of(entries['Relay 3']['direct']), ('5.5.5.5', 443))
+        self.assertNotIn('direct', entries['PL'])
+        self.assertNotIn('direct', {e['host']: e for e in links.panel_links(Panel(), p)}['Relay 3'])
 
     def test_set_server(self):
         self.assertEqual(links.server_of(links.set_server(hysteria('9.9.9.9', 20009), '5.5.5.5', 443)),
@@ -95,16 +95,16 @@ class RuTest(unittest.TestCase):
                          ('5.5.5.5', 8443))
 
     def refresh(self, cfg, d):
-        """Москва 1/2 ведут на сами пробы, LTE 3 — через прокладку на CDN 1, Польша — прямо на ноду."""
+        """РФ 1/2 ведут на сами пробы, Relay 3 — через прокладку на Edge 1, PL — прямо на ноду."""
         cfg.links_file = os.path.join(d, 'monitor.txt')
         cfg.links_file_xray = os.path.join(d, 'monitor-xray.txt')
         entries = {'main': [
-            {'outbound': vless('7.7.7.1'), 'host': 'Москва 1', 'lite': False, 'skip': [],
+            {'outbound': vless('7.7.7.1'), 'host': 'РФ 1', 'lite': False, 'skip': [],
              'server_ip': '7.7.7.1', 'node_ip': '7.7.7.1'},
-            {'outbound': vless('7.7.7.2'), 'host': 'Москва 2', 'lite': False, 'skip': [], 'server_ip': '7.7.7.2'},
-            {'outbound': hysteria('9.9.9.9', 20009), 'host': 'LTE 3', 'lite': True, 'skip': [],
+            {'outbound': vless('7.7.7.2'), 'host': 'РФ 2', 'lite': False, 'skip': [], 'server_ip': '7.7.7.2'},
+            {'outbound': hysteria('9.9.9.9', 20009), 'host': 'Relay 3', 'lite': True, 'skip': [],
              'server_ip': '9.9.9.9', 'node_ip': '5.5.5.5', 'direct': hysteria('5.5.5.5', 443)},
-            {'outbound': vless('1.1.1.1'), 'host': 'Польша', 'lite': False, 'skip': [], 'server_ip': '1.1.1.1'},
+            {'outbound': vless('1.1.1.1'), 'host': 'PL', 'lite': False, 'skip': [], 'server_ip': '1.1.1.1'},
         ], 'reserve': []}
         orig = links.panel_links
         links.panel_links = lambda rw, p, rc=(), **k: entries[p.id]
@@ -124,21 +124,21 @@ class RuTest(unittest.TestCase):
             load = self.refresh(cfg, d)
             ru, xray, entry = load('ru-hosts.json'), load('monitor-xray.txt'), load('monitor-entry.txt')
             self.assertFalse(os.path.exists(os.path.join(d, 'monitor-ruclient.txt')))
-        # из РФ — как в подписке (LTE 3 через прокладку); МСК-ноды из РФ не проверяются
-        self.assertEqual(sorted(ru), ['LTE 3', 'Польша'])
-        self.assertEqual(links.server_of(ru['LTE 3']['outbounds'][0]), ('9.9.9.9', 20009))
-        self.assertEqual(len(ru['LTE 3']['outbounds']), 1)          # без посредников
-        # с сервера мониторинга: «на ноду» — напрямую на CDN 1, «через вход» — только у LTE 3
-        self.assertEqual(links.server_of(xray['LTE 3']['outbounds'][0]), ('5.5.5.5', 443))
-        self.assertEqual(sorted(xray), ['LTE 3', 'Москва 1', 'Москва 2', 'Польша'])
-        self.assertEqual(list(entry), ['LTE 3'])
-        self.assertEqual(links.server_of(entry['LTE 3']['outbounds'][0]), ('9.9.9.9', 20009))
+        # из РФ — как в подписке (Relay 3 через прокладку); МСК-ноды из РФ не проверяются
+        self.assertEqual(sorted(ru), ['PL', 'Relay 3'])
+        self.assertEqual(links.server_of(ru['Relay 3']['outbounds'][0]), ('9.9.9.9', 20009))
+        self.assertEqual(len(ru['Relay 3']['outbounds']), 1)          # без посредников
+        # с сервера мониторинга: «на ноду» — напрямую на Edge 1, «через вход» — только у Relay 3
+        self.assertEqual(links.server_of(xray['Relay 3']['outbounds'][0]), ('5.5.5.5', 443))
+        self.assertEqual(sorted(xray), ['PL', 'Relay 3', 'РФ 1', 'РФ 2'])
+        self.assertEqual(list(entry), ['Relay 3'])
+        self.assertEqual(links.server_of(entry['Relay 3']['outbounds'][0]), ('9.9.9.9', 20009))
         flags = {h['name']: (h['entry'], h['ru']) for h in links.HOSTS}
-        self.assertEqual(flags, {'Москва 1': (False, False), 'Москва 2': (False, False),
-                                 'LTE 3': (True, True), 'Польша': (False, True)})
+        self.assertEqual(flags, {'РФ 1': (False, False), 'РФ 2': (False, False),
+                                 'Relay 3': (True, True), 'PL': (False, True)})
         lines = exporter.Lines()
         exporter.host_lines(links.HOSTS, lines, cfg.panels, state={})
-        self.assertIn('host="LTE 3",name="LTE 3",lite="1",address="9.9.9.9:20009",owner="main",primary="1",'
+        self.assertIn('host="Relay 3",name="Relay 3",lite="1",address="9.9.9.9:20009",owner="main",primary="1",'
                       'warp="0",psiphon="0",entry="1",ru="1"} 1', lines.text())
 
     def test_refresh_without_probes(self):
@@ -167,49 +167,49 @@ class RuTest(unittest.TestCase):
         cfg = make_cfg(probe=PROBES)
         store = feed.Store()
         now = time.time()
-        store.put('msk-1', {'LTE 3': {'status': 0, 'error_code': 2}, 'Польша': {'status': 1, 'latency_ms': 80}},
+        store.put('ru-1', {'Relay 3': {'status': 0, 'error_code': 2}, 'PL': {'status': 1, 'latency_ms': 80}},
                   now=now - 30)
-        store.put('msk-2', {'LTE 3': {'status': 1}}, now=now - 600)         # давно молчит — не в счёт
+        store.put('ru-2', {'Relay 3': {'status': 1}}, now=now - 600)         # давно молчит — не в счёт
         lines = exporter.Lines()
         fresh = exporter.ru_lines(cfg, store, lines, now=now)
-        self.assertEqual(list(fresh), ['msk-1'])
+        self.assertEqual(list(fresh), ['ru-1'])
         text = lines.text()
-        self.assertIn('rwmon_ru_probe_up{probe="msk-1"} 1', text)
-        self.assertIn('rwmon_ru_probe_up{probe="msk-2"} 0', text)
-        self.assertIn('rwmon_ru_status{probe="msk-1",name="LTE 3"} 0', text)
-        self.assertIn('rwmon_ru_latency_ms{probe="msk-1",name="Польша"} 80', text)
-        self.assertNotIn('probe="msk-2",name=', text)
-        hosts = [{'name': 'LTE 3', 'entry': True, 'ru': True}, {'name': 'LTE 3', 'entry': True, 'ru': True},
-                 {'name': 'Польша', 'entry': False, 'ru': True}, {'name': 'Москва 1', 'entry': False, 'ru': False},
+        self.assertIn('rwmon_ru_probe_up{probe="ru-1"} 1', text)
+        self.assertIn('rwmon_ru_probe_up{probe="ru-2"} 0', text)
+        self.assertIn('rwmon_ru_status{probe="ru-1",name="Relay 3"} 0', text)
+        self.assertIn('rwmon_ru_latency_ms{probe="ru-1",name="PL"} 80', text)
+        self.assertNotIn('probe="ru-2",name=', text)
+        hosts = [{'name': 'Relay 3', 'entry': True, 'ru': True}, {'name': 'Relay 3', 'entry': True, 'ru': True},
+                 {'name': 'PL', 'entry': False, 'ru': True}, {'name': 'РФ 1', 'entry': False, 'ru': False},
                  {'name': 'Новый', 'entry': False, 'ru': True}]
-        nl = {('xray', 'LTE 3'): 1, ('entry', 'LTE 3'): 0, ('xray', 'Польша'): 1, ('xray', 'Москва 1'): 0}
+        nl = {('xray', 'Relay 3'): 1, ('entry', 'Relay 3'): 0, ('xray', 'PL'): 1, ('xray', 'РФ 1'): 0}
         lines = exporter.Lines()
-        exporter.state_lines(hosts, fresh, nl, {'LTE 3'}, lines)
+        exporter.state_lines(hosts, fresh, nl, {'Relay 3'}, lines)
         text = lines.text()
-        self.assertIn('rwmon_host_state{name="LTE 3"} 4', text)          # прокладку из-за границы не видно
-        self.assertIn('rwmon_host_state{name="Польша"} 0', text)
-        self.assertIn('rwmon_host_state{name="Москва 1"} 3', text)
+        self.assertIn('rwmon_host_state{name="Relay 3"} 4', text)          # прокладку из-за границы не видно
+        self.assertIn('rwmon_host_state{name="PL"} 0', text)
+        self.assertIn('rwmon_host_state{name="РФ 1"} 3', text)
         self.assertNotIn('name="Новый"', text)                           # результатов ещё нет
-        self.assertEqual(text.count('name="LTE 3"'), 1)                  # одна строка на имя
+        self.assertEqual(text.count('name="Relay 3"'), 1)                  # одна строка на имя
 
     def test_parse_metrics(self):
         text = (
             '# HELP xray_proxy_status x\n'
-            'xray_proxy_status{address="9.9.9.9:20009",name="🇷🇺 LTE 3",protocol="hysteria",stable_id="a"} 0\n'
-            'xray_proxy_status{name="🇷🇺 LTE 3",stable_id="b"} 1\n'           # две серии — берём лучшую
+            'xray_proxy_status{address="9.9.9.9:20009",name="🇷🇺 Relay 3",protocol="hysteria",stable_id="a"} 0\n'
+            'xray_proxy_status{name="🇷🇺 Relay 3",stable_id="b"} 1\n'           # две серии — берём лучшую
             'xray_proxy_latency_ms{name="Кав\\"ычки",stable_id="c"} 120\n'
-            'xray_proxy_error_code{name="🇷🇺 LTE 3"} 2\n'
+            'xray_proxy_error_code{name="🇷🇺 Relay 3"} 2\n'
             f'xray_proxy_status{{name="{links.EMPTY_NAME}"}} 0\n'
             'go_goroutines 12\n')
         out = feed.parse_metrics(text)
-        self.assertEqual(out['🇷🇺 LTE 3'], {'status': 1.0, 'error_code': 2.0})
+        self.assertEqual(out['🇷🇺 Relay 3'], {'status': 1.0, 'error_code': 2.0})
         self.assertEqual(out['Кав"ычки'], {'latency_ms': 120.0})
         self.assertNotIn(links.EMPTY_NAME, out)
 
     def test_who(self):
         cfg = make_cfg(probe=PROBES)
         auth = lambda u, p: 'Basic ' + base64.b64encode(f'{u}:{p}'.encode()).decode()
-        self.assertEqual(feed.who(cfg, auth('rwmon', 'p2')), 'msk-2')
+        self.assertEqual(feed.who(cfg, auth('rwmon', 'p2')), 'ru-2')
         self.assertIsNone(feed.who(cfg, auth('rwmon', 'nope')))
         self.assertIsNone(feed.who(cfg, auth('other', 'p1')))
         self.assertIsNone(feed.who(cfg, 'Bearer x'))
@@ -247,8 +247,8 @@ class RuTest(unittest.TestCase):
                 status, _ = call('/ru/metrics', 'p2', b'xray_proxy_status{name="A"} 1\n')
                 self.assertEqual(status, 204)
                 data, seen = store.snapshot()
-                self.assertEqual(data['msk-2'][1], {'A': {'status': 1.0}})
-                self.assertIn('msk-1', seen)
+                self.assertEqual(data['ru-2'][1], {'A': {'status': 1.0}})
+                self.assertIn('ru-1', seen)
             finally:
                 server.shutdown()
 
@@ -264,7 +264,7 @@ class RuTest(unittest.TestCase):
         for gone in ('rwmon-ru-down', 'rwmon-probe-blocked'):
             self.assertNotIn(gone, rules)
         jobs = [j['job_name'] for j in render.prometheus(cfg)['scrape_configs']]
-        self.assertIn('probe-msk-1-http', jobs)
+        self.assertIn('probe-ru-1-http', jobs)
         self.assertFalse(any(j.endswith('-tcp') for j in jobs))   # TCP-пробы убраны
         self.assertIn("PROXY_CHECK_METHOD='status'", render.checker_env(cfg, 'entry', 2121, 30000, cfg.url_xray))
         self.assertEqual(daily.check_names(cfg)['entry'], 'Через вход')

@@ -194,7 +194,7 @@ def test_state_lines_collect_urgent():
     lines, urgent = exporter.Lines(), {}
     hosts = [{'name': 'H', 'ru': True, 'entry': False, 'ips': ['1.1.1.1']},
              {'name': 'G', 'ru': True, 'entry': False, 'ips': ['2.2.2.2']}]
-    fresh = {'msk-1': {'H': {'status': 0}, 'G': {'status': 1}}}
+    fresh = {'ru-1': {'H': {'status': 0}, 'G': {'status': 1}}}
     nl = {('xray', 'H'): 1, ('xray', 'G'): 1}
     exporter.state_lines(hosts, fresh, nl, set(), lines, urgent)
     assert urgent == {'1.1.1.1': 'H'}

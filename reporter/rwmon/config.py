@@ -224,7 +224,7 @@ def _host_exit(value, where):
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise ConfigError(f'config.toml: {where}: host_exit — таблица вида {{ "LTE 1" = "CDN 1" }}')
+        raise ConfigError(f'config.toml: {where}: host_exit — таблица вида {{ "Relay 1" = "Node 1" }}')
     return {str(k).strip(): str(v).strip() for k, v in value.items() if str(k).strip() and str(v).strip()}
 
 
