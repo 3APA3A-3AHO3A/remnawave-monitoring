@@ -4593,9 +4593,9 @@
       ]
     },
     {
-      "id": 32,
+      "id": 29,
       "type": "row",
-      "title": "Проверки подробно: из РФ и с сервера мониторинга",
+      "title": "Выходы и прокси",
       "collapsed": true,
       "gridPos": {
         "h": 1,
@@ -4606,6 +4606,208 @@
       "panels": [
         {
           "id": 28,
+          "type": "table",
+          "title": "Удалённые прокси из профилей",
+          "description": "SOCKS и HTTP-аутбаунды из конфиг-профилей, к которым привязаны ноды (proxy-usa, proxy-de…). reporter раз в минуту подключается к ним с тем же логином, что и ноды, и открывает страницу. Логин и пароль в метрики не попадают.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "rwmon-prometheus"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 90
+          },
+          "targets": [
+            {
+              "refId": "U",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "rwmon-prometheus"
+              },
+              "expr": "max by (tag, server, protocol, panels, profiles) (rwmon_proxy_up)",
+              "legendFormat": "",
+              "range": false,
+              "instant": true,
+              "format": "table"
+            },
+            {
+              "refId": "L",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "rwmon-prometheus"
+              },
+              "expr": "max by (tag, server, protocol, panels, profiles) (rwmon_proxy_latency_seconds)",
+              "legendFormat": "",
+              "range": false,
+              "instant": true,
+              "format": "table"
+            },
+            {
+              "refId": "I",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "rwmon-prometheus"
+              },
+              "expr": "max by (tag, server, protocol, panels, profiles, ip) (rwmon_proxy_exit_info)",
+              "legendFormat": "",
+              "range": false,
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "Value #I": true
+                },
+                "indexByName": {
+                  "tag": 0,
+                  "server": 1,
+                  "protocol": 2,
+                  "Value #U": 3,
+                  "Value #L": 4,
+                  "ip": 5,
+                  "panels": 6,
+                  "profiles": 7
+                },
+                "renameByName": {
+                  "tag": "Аутбаунд",
+                  "server": "Сервер",
+                  "protocol": "Протокол",
+                  "Value #U": "Состояние",
+                  "Value #L": "Время",
+                  "ip": "IP выхода",
+                  "panels": "Панели",
+                  "profiles": "Профили"
+                }
+              }
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "sortBy": [],
+            "footer": {
+              "show": false
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "filterable": false,
+                "wrapHeaderText": true,
+                "cellOptions": {
+                  "type": "auto"
+                }
+              },
+              "noValue": "—"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Состояние"
+                },
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "value",
+                        "options": {
+                          "1": {
+                            "text": "работает",
+                            "color": "green"
+                          },
+                          "0": {
+                            "text": "не работает",
+                            "color": "red"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 100
+                  },
+                  {
+                    "id": "custom.align",
+                    "value": "center"
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Время"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "s"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 2
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  },
+                  {
+                    "id": "custom.align",
+                    "value": "right"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Протокол"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 34,
+      "type": "row",
+      "title": "Проверки подробно: из РФ и с сервера мониторинга",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 78
+      },
+      "panels": [
+        {
+          "id": 30,
           "type": "state-timeline",
           "title": "Из РФ: история по хостам",
           "description": "Открывался ли хост из России: красным — хотя бы с одной пробы не открылся (худший результат проб). По пробам отдельно — в подсказке графика ниже.",
@@ -4617,7 +4819,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 78
+            "y": 79
           },
           "targets": [
             {
@@ -4685,7 +4887,7 @@
           }
         },
         {
-          "id": 29,
+          "id": 31,
           "type": "timeseries",
           "title": "Из РФ: время ответа через хост",
           "description": "Сколько занимает проверка из России: подключение к хосту и загрузка страницы, по каждой пробе",
@@ -4697,7 +4899,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 90
+            "y": 91
           },
           "targets": [
             {
@@ -4749,7 +4951,7 @@
           }
         },
         {
-          "id": 30,
+          "id": 32,
           "type": "state-timeline",
           "title": "С сервера мониторинга: история по хостам",
           "description": "Худший результат проверок с сервера мониторинга: через вход, на ноду и проверок маршрутов (WARP, Psiphon). Красным — хоть одна не прошла; какая — в таблице «Хосты»",
@@ -4761,7 +4963,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 99
+            "y": 100
           },
           "targets": [
             {
@@ -4829,7 +5031,7 @@
           }
         },
         {
-          "id": 31,
+          "id": 33,
           "type": "timeseries",
           "title": "С сервера мониторинга: время ответа на ноду",
           "description": "Сколько занимает проверка «на ноду» с сервера мониторинга",
@@ -4841,7 +5043,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 111
+            "y": 112
           },
           "targets": [
             {
@@ -4895,7 +5097,7 @@
       ]
     },
     {
-      "id": 36,
+      "id": 38,
       "type": "row",
       "title": "Здоровье панелей",
       "collapsed": true,
@@ -4903,11 +5105,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 78
+        "y": 79
       },
       "panels": [
         {
-          "id": 33,
+          "id": 35,
           "type": "timeseries",
           "title": "Память процессов панели",
           "description": "Сколько памяти занимает каждый процесс. Норма — ровная линия; если растёт день за днём и не падает — утечка. Красная линия — порог алерта по умолчанию (panel_memory_mb = 1024)",
@@ -4919,7 +5121,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 79
+            "y": 80
           },
           "targets": [
             {
@@ -4985,7 +5187,7 @@
           }
         },
         {
-          "id": 34,
+          "id": 36,
           "type": "timeseries",
           "title": "Задержка процессов панели",
           "description": "Насколько процесс не успевает разбирать свою очередь дел (99-й перцентиль). До 50 мс — норма. Красная линия — порог алерта «Панель тормозит» по умолчанию (panel_lag_ms = 200)",
@@ -4997,7 +5199,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 79
+            "y": 80
           },
           "targets": [
             {
@@ -5063,7 +5265,7 @@
           }
         },
         {
-          "id": 35,
+          "id": 37,
           "type": "timeseries",
           "title": "Работает без перезапуска",
           "description": "Линия растёт, пока процесс работает; падение в ноль — перезапуск (обновление панели или падение)",
@@ -5075,7 +5277,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 79
+            "y": 80
           },
           "targets": [
             {
@@ -5127,7 +5329,7 @@
       ]
     },
     {
-      "id": 41,
+      "id": 43,
       "type": "row",
       "title": "GeoCheck: как видят ноды",
       "collapsed": true,
@@ -5135,11 +5337,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 79
+        "y": 80
       },
       "panels": [
         {
-          "id": 37,
+          "id": 39,
           "type": "table",
           "title": "IP нод",
           "description": "IP, сеть и тип IP по последнему GeoCheck. Риск — оценка репутации IP (0–100)",
@@ -5151,7 +5353,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 80
+            "y": 81
           },
           "targets": [
             {
@@ -5351,7 +5553,7 @@
           }
         },
         {
-          "id": 38,
+          "id": 40,
           "type": "table",
           "title": "Как сервисы видят ноды",
           "description": "Страна, которую определяет каждый сервис (последний GeoCheck). Красным — RU и BY. yes/no — ответы на вопросы вроде «показывает ли Google капчу»",
@@ -5363,7 +5565,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 92
+            "y": 93
           },
           "targets": [
             {
@@ -5499,7 +5701,7 @@
           }
         },
         {
-          "id": 39,
+          "id": 41,
           "type": "table",
           "title": "Доступ к сервисам",
           "description": "Открывается ли сервис с IP ноды: ✓ — да, ✗ — нет, рядом — регион, который он определил",
@@ -5511,7 +5713,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 108
+            "y": 109
           },
           "targets": [
             {
@@ -5681,7 +5883,7 @@
           }
         },
         {
-          "id": 40,
+          "id": 42,
           "type": "table",
           "title": "GeoIP-базы и CDN",
           "description": "Что о стране IP ноды записано в базах GeoIP и что видят CDN",
@@ -5693,7 +5895,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 124
+            "y": 125
           },
           "targets": [
             {

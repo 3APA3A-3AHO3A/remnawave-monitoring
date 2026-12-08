@@ -41,6 +41,7 @@ Monitoring for [Remnawave](https://docs.rw) nodes: Grafana dashboards, alerts an
 - **Route checks from the config** — `[[check]]` blocks: what to open through a host and where the exit must be (not the node IP, the node IP, a country, a network). Hosts are picked by the node's config profile. Details — [Route checks](#route-checks).
 - **Multiple panels** — each with its own chat and topic. Identical hosts in different panels are checked once.
 - **Check from Russia** — probes on servers in Russia connect to every host like a client app does: you see whether the host works for clients in Russia. The monitoring server checks the same host through its entry and directly on the node — so it is clear where it broke. Details — [Check from Russia](#check-from-russia).
+- **Exits and proxies** — every Xray exit is checked on its own: WARP (interface and warp-cli) and Psiphon on each node, remote SOCKS/HTTP outbounds (proxy-usa, proxy-de…) from the monitoring server with the nodes' credentials. Details — [Exits and proxies](#exits-and-proxies).
 - **Node servers** — optional: disk, swap, the connection table and real CPU usage from [node_exporter](https://github.com/prometheus/node_exporter) on the nodes. Details — [Node servers](#node-servers).
 - **Russian blocklists** — every few hours all node IPs and the service's domains are checked against Russian blocklists via [cheburcheck.ru](https://cheburcheck.ru): the RKN registry, blocked subnets and CDNs. With an API token, also with cheburcheck scanners inside Russian operators' networks: you see which ISPs block an address with TSPU, by SNI or by DNS spoofing. Details — [Russian blocklists](#russian-blocklists).
 - **Websites and an external watchdog** — checks for your sales site and subscription page, certificate expiry, and a Healthchecks.io ping in case the monitoring server itself goes down.
@@ -504,6 +505,14 @@ probe_interval_minutes = 30  # how often the next address is checked, minutes; 5
 - A block counts when at least two scanners see it: a single verdict can be wrong. Then the "Russian blocklist: scanners see a block" alert fires with the kind of block; which ISPs — in the daily report ("📡 Сканеры в сетях РФ") and in the "Блокировки РКН" table on the dashboard: the scanners' verdict, how many of those that answered open or block it, when it was checked and which ISPs block it.
 - The token is kept only in `config.toml` and goes only to cheburcheck.ru, in a request header.
 - Check an address now: `docker compose exec reporter python -m rwmon scan <IP or domain>`; whether the token is accepted — in `rwmon check`.
+
+### Exits and proxies
+
+**Exits on nodes** (WARP via the `warp` interface, warp-cli SOCKS on 6000, Psiphon SOCKS on 1080) listen on the node only, so a cron job on the node checks them: [fixerror-node](https://github.com/3APA3A-3AHO3A/fixerror-node), menu 2 → 31. Once a minute it opens Cloudflare trace through every exit present and directly; the result (up, exit IP and country, `warp=on`, latency) goes to node_exporter. Needs `[node_exporter]`. Alerts: "Exit down on node" (3 minutes, while the node itself is online) and "WARP not via Cloudflare".
+
+**Remote proxies** (SOCKS/HTTP outbounds with a public address): reporter reads them from the computed config of every profile that has nodes and connects once a minute with the nodes' credentials. Alert "Proxy not responding" with the reason. Needs the token permission Config Profiles → Get computed config profile by uuid. `[proxies] enabled / interval / exclude`. Credentials stay in memory only.
+
+**Node metrics missing** — alert when Prometheus cannot scrape a node's node_exporter for 10 minutes.
 
 ### Node servers
 

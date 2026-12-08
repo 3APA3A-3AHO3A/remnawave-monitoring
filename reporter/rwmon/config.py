@@ -151,6 +151,13 @@ class Config:
     clients_drop_max_now: float = 1
     panel_lag_ms: float = 200       # «панель тормозит»: задержка процесса, мс
     panel_memory_mb: float = 1024   # «панель ест много памяти»: RSS процесса, МБ
+    node_load: float = 0.9          # «нода перегружена»: load5 на ядро
+    node_memory: float = 0.9        # «нода перегружена»: доля занятой памяти
+    node_overload_minutes: int = 15 # сколько минут держится перегрузка, прежде чем алерт
+    # [proxies] — удалённые SOCKS/HTTP-аутбаунды из конфиг-профилей проверяются с сервера мониторинга
+    proxies_enabled: bool = True
+    proxies_interval: int = 60
+    proxies_exclude: list = field(default_factory=list)  # теги аутбаундов или адреса host:port
     outbound_tags: list = field(default_factory=lambda: ['psiphon-out', 'WARP'])
     repeat_minutes: int = 60        # как часто напоминать о том, что всё ещё не работает
     bad_countries: set = field(default_factory=lambda: {'RU', 'BY'})
@@ -305,6 +312,7 @@ def parse(data, env=os.environ):
                           f'({", ".join(empty)}) — хосты разных панелей будет не различить')
 
     sch, chk, al, geo, rep = (data.get(k) or {} for k in ('schedule', 'checks', 'alerts', 'geocheck', 'report'))
+    px = data.get('proxies') or {}
 
     def num(section, key, default, where, minimum=0, kind=int):
         try:
@@ -336,6 +344,12 @@ def parse(data, env=os.environ):
         clients_drop_max_now=num(al, 'clients_drop_max_now', 1, 'alerts', kind=float),
         panel_lag_ms=num(al, 'panel_lag_ms', 200, 'alerts', minimum=1, kind=float),
         panel_memory_mb=num(al, 'panel_memory_mb', 1024, 'alerts', minimum=64, kind=float),
+        node_load=num(al, 'node_load', 0.9, 'alerts', minimum=0.1, kind=float),
+        node_memory=num(al, 'node_memory', 0.9, 'alerts', minimum=0.1, kind=float),
+        node_overload_minutes=num(al, 'node_overload_minutes', 15, 'alerts', minimum=5),
+        proxies_enabled=bool(px.get('enabled', True)),
+        proxies_interval=num(px, 'interval', 60, 'proxies', minimum=30),
+        proxies_exclude=[str(x) for x in px.get('exclude', [])],
         outbound_tags=[str(t) for t in al.get('outbound_tags', ['psiphon-out', 'WARP'])],
         repeat_minutes=num(al, 'repeat_minutes', 60, 'alerts', minimum=10),
         bad_countries={str(c).upper() for c in geo.get('bad_countries', ['RU', 'BY'])},
