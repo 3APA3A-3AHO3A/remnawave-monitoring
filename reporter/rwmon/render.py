@@ -82,7 +82,19 @@ NODE_METRICS = ('node_cpu_seconds_total|node_memory_(MemTotal|MemAvailable|SwapT
                 'node_filesystem_(size|avail)_bytes|node_nf_conntrack_entries(_limit)?|node_boot_time_seconds|'
                 'node_network_(receive|transmit)_bytes_total|node_disk_(read|written)_bytes_total|'
                 # «нужна перезагрузка» (сборщик apt пакета) и возраст geo-баз (cron rwmon-geodata на ноде)
-                'node_reboot_required|rwmon_geodata_mtime_seconds')
+                'node_reboot_required|rwmon_geodata_mtime_seconds|'
+                # выходы ноды: WARP, warp-cli, Psiphon (cron rwmon-egress из fixerror-node)
+                'rwmon_egress_.*')
+# Выход ноды «не работает», если cron rwmon-egress не писал результат дольше этого
+EGRESS_STALE_SECONDS = 300
+PROXY_REASONS = {
+    1: 'таймаут',
+    2: 'соединение отклонено',
+    3: 'неверный логин или пароль (или IP мониторинга не пускают)',
+    4: 'отвечает не как прокси',
+    5: 'адрес прокси не найден в DNS',
+    9: 'обрыв соединения',
+}
 GEODATA_STALE_DAYS = 2
 
 
@@ -295,9 +307,63 @@ def route_rules(cfg, for_check):
     return out
 
 
+def node_exporter_rules():
+    return [
+        _rule('rwmon-node-exporter-down', 'Нода не отдаёт метрики', f'''
+(
+  (up{{job="node"}} == 0) * 0 + 1
+) {NAMES}''', '10m', 'Мониторинг не получает метрики сервера ноды', 'Метрики сервера ноды снова приходят',
+              'Prometheus 10 минут не может забрать node_exporter с ноды: диск, conntrack, выходы WARP и '
+              'Psiphon по ней не видны. Обычно это файрвол ноды (порт 9100 открыт для старого IP '
+              'мониторинга) или остановленный prometheus-node-exporter.', 'all', severity='warning'),
+        _rule('rwmon-egress-down', 'Выход не работает на ноде', f'''
+(
+  (
+    max_over_time(rwmon_egress_up{{egress!="direct"}}[3m]) == 0
+    unless on (panel, node_uuid) (rwmon_egress_up{{egress="direct"}} == 0)
+  ) * 0 + 1
+  or on (panel, node_uuid, egress)
+  (
+    rwmon_egress_up{{egress!="direct"}}
+    and on (panel, node_uuid) (time() - rwmon_egress_timestamp_seconds > {EGRESS_STALE_SECONDS})
+  ) * 0 + 2
+) {NAMES}''', '3m', 'Выход не работает на ноде', 'Выход на ноде снова работает',
+              'Cron rwmon-egress на ноде раз в минуту ходит в интернет через каждый выход Xray (интерфейс '
+              'warp, SOCKS warp-cli 6000, SOCKS Psiphon 1080). Этот выход три минуты не отвечает, хотя '
+              'напрямую нода в интернет выходит. Чинить — пункт меню fixerror-node для этого выхода '
+              '(WARP — 2 → 1 или 26, Psiphon — 2 → 27).',
+              'all', severity='warning', window=600, any_value=True,
+              reason='{{ $labels.egress }}{{ if eq (printf "%.0f" $values.B.Value) "2" }}: '
+                     'проверка выходов на ноде не запускалась больше 5 минут (cron rwmon-egress){{ end }}'),
+        _rule('rwmon-egress-not-warp', 'WARP выходит не через Cloudflare', f'''
+(
+  (max_over_time(rwmon_egress_cloudflare_warp{{egress=~"warp|warpcli"}}[5m]) == 0) * 0 + 1
+) {NAMES}''', '5m', 'WARP на ноде выходит не через Cloudflare', 'WARP снова выходит через Cloudflare',
+              'Выход WARP отвечает, но Cloudflare trace показывает warp=off: трафик идёт мимо WARP, '
+              'сервисы видят IP ноды.', 'all', severity='warning', window=900,
+              reason='{{ $labels.egress }}'),
+    ]
+
+
+def proxy_rules():
+    return [
+        _rule('rwmon-proxy-down', 'Прокси не отвечает', '''
+(
+  (max_over_time(rwmon_proxy_up[3m]) == 0) * 0
+  + on (server) group_left max by (server) (rwmon_proxy_error_code)
+)''', '3m', 'Прокси-аутбаунд не отвечает', 'Прокси-аутбаунд снова отвечает',
+              'reporter раз в минуту подключается к каждому удалённому SOCKS/HTTP-аутбаунду из конфиг-профилей '
+              '(как нода, с тем же логином) и открывает через него страницу. Этот прокси три минуты не '
+              'работает. Если прокси пускает только IP нод — добавьте его тег в [proxies] exclude.',
+              'all', severity='warning', window=600, any_value=True,
+              reason='{{ $labels.tag }} ({{ $labels.server }}): ' + _reason_by_code(PROXY_REASONS)),
+    ]
+
+
 def rules(cfg):
     # две неудачные проверки подряд: интервал + минута на опрос результата
     for_check = f'{math.ceil((cfg.check_interval + 60) / 60)}m'
+    om = cfg.node_overload_minutes
     tags = promql_regex(cfg.outbound_tags)
     up = f'sum by (panel, node_uuid, tag) (increase(rwmon_node_outbound_upload_bytes{{tag=~{tags}}}[15m]))'
     down = f'sum by (panel, node_uuid, tag) (increase(rwmon_node_outbound_download_bytes{{tag=~{tags}}}[15m]))'
@@ -392,12 +458,14 @@ def rules(cfg):
         _rule('rwmon-node-overload', 'Нода перегружена', f'''
 (
   (
-    (avg_over_time(rwmon_node_cpu_load5[15m]) > 0.9) * 100
-    or on (panel, node_uuid) (avg_over_time(rwmon_node_memory_used_ratio[15m]) > 0.9) * -100
+    (avg_over_time(rwmon_node_cpu_load5[{om}m]) > {cfg.node_load:g}) * 100
+    or on (panel, node_uuid) (avg_over_time(rwmon_node_memory_used_ratio[{om}m]) > {cfg.node_memory:g}) * -100
   )
-) {NAMES}''', '15m', 'Нода перегружена', 'Нагрузка на ноде снизилась',
-              'Уже 15 минут load average выше 0.9 на ядро или занято больше 90% памяти.', 'all',
-              severity='warning', window=1800, any_value=True,
+) {NAMES}''', f'{om}m', 'Нода перегружена', 'Нагрузка на ноде снизилась',
+              f'Уже {om} минут load average выше {cfg.node_load:g} на ядро или занято больше '
+              f'{cfg.node_memory * 100:.0f}% памяти. Пороги — [alerts] node_load, node_memory, '
+              'node_overload_minutes.', 'all',
+              severity='warning', window=max(1800, om * 120), any_value=True,
               # CPU — процент на ядро, память — тот же процент со знаком минус
               reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if lt $values.B.Value 0.0 }}'
                      'занято {{ slice $s 1 }}% памяти{{ else }}нагрузка CPU {{ $s }}% на ядро{{ end }}'),
@@ -411,6 +479,8 @@ def rules(cfg):
                  'all', severity='warning', window=3600, any_value=True,
                  reason='{{ printf "%.0f" $values.B.Value }} дн. без обновления')]
           if cfg.node_exporter_port else []),
+        *(node_exporter_rules() if cfg.node_exporter_port else []),
+        *(proxy_rules() if cfg.proxies_enabled else []),
         *([_rule('rwmon-probe-down', 'Проба из РФ молчит',
                  '(max by (probe) (rwmon_ru_probe_up) == 0) * 0 + 1', '10m',
                  'Проба из РФ не присылает результаты', 'Проба из РФ снова работает',

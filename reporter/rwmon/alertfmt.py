@@ -14,6 +14,7 @@ SERVICE_LABELS = {'alertname', 'grafana_folder', 'severity', 'scope', 'repeat'}
 CATEGORIES = [
     ('nodes', 'Ноды и хосты', ('-down', '-bypass', '-direct', '-egress', 'clients-dropped',
                                'outbound-no-response', 'node-overload', 'geodata-stale')),
+    ('proxies', 'Выходы и прокси', ('egress-down', 'egress-not-warp', 'proxy-down')),
     ('ru', 'Пробы из РФ', ('probe-down', 'site-down-ru')),
     ('rkn', 'Блокировки РКН', ('rkn-blocked', 'rkn-scan')),
     ('panels', 'Панели', ('panel-metrics', 'panel-slow', 'panel-restart', 'panel-memory',
@@ -52,6 +53,8 @@ def target(labels, multi):
                or lb.get('rulename') or lb.get('alertname', '?'))
     if lb.get('tag'):
         out += f' · {lb["tag"]}'
+    if lb.get('egress'):
+        out += f' · выход {lb["egress"]}'
     if lb.get('process'):
         out += f' · процесс «{lb["process"]}»'
     if lb.get('exit'):
