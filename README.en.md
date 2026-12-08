@@ -91,14 +91,14 @@ A message is short: what happened, where and why — one line per host or node w
 
 ```
 🔴 Хост не работает
-• 🇷🇺 LTE 3 · FixErrorVPN → CDN 1 — с 16:34 UTC · не работает вход (прокладка, CDN), нода отвечает
+• 🇷🇺 LTE 3 · Основная → CDN 1 — с 16:34 UTC · не работает вход (прокладка, CDN), нода отвечает
 ```
 
 The reason in the line: for a host — the verdict (blocked in Russia, broken entry, node not responding, see [Check from Russia](#check-from-russia)); for route checks — timeout, closed connection, refused, TLS or DNS error; for "bypasses ‹check›" — which node's IP the request went out from; for "exits in the wrong place" — the exit country and network; for a website — the response code or "no response"; for a certificate — days left; for "clients vanished" — how many there are now; for "node overloaded" — the CPU or memory percentage. The reason is not part of the alert labels, so a change of reason does not cause extra "recovered" and "down" messages. While something is still down, a reminder comes every `repeat_minutes` (60 min); for certificates — once a day.
 
 | Alert | How it is detected | Sent to |
 |---|---|---|
-| Host is down | the host's verdict is not "works" for two checks in a row: it does not open from any probe in Russia (hosts of Moscow nodes — from the monitoring server), and the reason comes from the monitoring server's checks through the entry and on the node. After the arrow the message names the node the host leads to: "LTE 3 · OVRO → CDN 1" | all chats |
+| Host is down | the host's verdict is not "works" for two checks in a row: it does not open from any probe in Russia (hosts of Moscow nodes — from the monitoring server), and the reason comes from the monitoring server's checks through the entry and on the node. After the arrow the message names the node the host leads to: "LTE 3 · Reserve → CDN 1" | all chats |
 | "‹check› is down" (WARP, Psiphon…) | the address of a route check from `[[check]]` does not open through the host | all chats |
 | Traffic bypasses ‹check› | `egress = "other"`: the address opened, but the reply came from the IP of one of the panels' nodes — the request went out directly. Usually the exit is down and the balancer switched to direct. A node that goes online from a different IP than the one in the panel (NAT) is not covered | all chats |
 | ‹Check›: exit not from the node IP | `egress = "node"`: the reply came from a different IP than the node's — the traffic went to another exit | all chats |

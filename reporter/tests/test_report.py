@@ -29,15 +29,15 @@ def data():
         'online': {('main', 'onlineNow'): 133, ('main', 'lastDay'): 212, ('reserve', 'onlineNow'): 201},
         'total': {('main',): 576},
         'sites_down': {}, 'sites_ru_down': {},
-        'site_up': {('fixerrorvpn.com',): 1, ('panel',): 1},
-        'site_cert': {('fixerrorvpn.com',): 77.4, ('panel',): 76.1},
+        'site_up': {('example.com',): 1, ('panel',): 1},
+        'site_cert': {('example.com',): 77.4, ('panel',): 76.1},
     }
 
 
 RKN = {'time': '2026-11-24 10:57', 'items': [
     {'target': '184.174.96.32', 'name': 'USA 1', 'kind': 'node', 'ok': True, 'blocked': True,
      'why': 'IP в сети заблокированного CDN: ovh'},
-    {'target': 'fixerrorvpn.com', 'name': 'fixerrorvpn.com', 'kind': 'domain', 'ok': True, 'blocked': False,
+    {'target': 'example.com', 'name': 'example.com', 'kind': 'domain', 'ok': True, 'blocked': False,
      'cdn': 'cloudflare'}]}
 
 GEO = {'date': 'x', 'finished': '2026-11-24T14:32:00', 'results': {

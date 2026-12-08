@@ -27,7 +27,7 @@ def make_cfg(**over):
 
 REPORT = {
     'schema': 1,
-    'identity': {'ipv4': '45.154.58.229', 'asn': 203273, 'as_name': 'NetCraftersOU'},
+    'identity': {'ipv4': '8.8.4.4', 'asn': 64500, 'as_name': 'ExampleNet'},
     'reputation': {'type': 'Business', 'risk': 0, 'city': 'Madrid', 'country_code': 'ES'},
     'consensus': {'ipv4': [{'code': 'SC', 'country': 'Seychelles', 'count': 12, 'total': 30, 'percent': 40.0}]},
     'geo': {
@@ -49,8 +49,8 @@ REPORT = {
 class GeocheckTest(unittest.TestCase):
     def test_summarize(self):
         s = geocheck.summarize(REPORT)
-        self.assertEqual(s['ip'], '45.154.58.229')
-        self.assertEqual(s['network'], 'AS203273 NetCraftersOU')
+        self.assertEqual(s['ip'], '8.8.4.4')
+        self.assertEqual(s['network'], 'AS64500 ExampleNet')
         self.assertEqual(s['consensus'], 'SC 40%')
         self.assertEqual(s['checks']['services:google']['value'], 'SC')
         self.assertEqual(s['checks']['stash:netflix']['value'], 'available (DE)')
@@ -304,7 +304,7 @@ class LinksTest(unittest.TestCase):
         hosts = [
             h('main', 'Москва 1', '1.1.1.1:443'), h('reserve', 'Москва 1 · R', '1.1.1.1:443', 'Москва 1'),
             h('main', 'Швеция 1', '9.9.9.9:443'), h('reserve', 'Швеция 1 · R', '9.9.9.9:443', 'Швеция 1'),
-            h('main', 'Только OVRO', '9.9.9.9:8443'),       # нода OVRO, хоста в резервной панели нет
+            h('main', 'Только резерв', '9.9.9.9:8443'),       # нода резервной панели, хоста в резервной панели нет
             h('main', 'LTE 3', 'cdn.example:443'),            # через Cloudflare: владелец по host_exit
             h('reserve', 'Чужой', '5.5.5.5:443'),             # нода не найдена — своя панель
         ]
@@ -317,7 +317,7 @@ class LinksTest(unittest.TestCase):
                 r.split('primary="')[1].split('"')[0]) for r in rows}
         self.assertEqual(got, {('Москва 1', 'main', '1'), ('Москва 1 · R', 'main', '0'),
                                ('Швеция 1', 'reserve', '0'), ('Швеция 1 · R', 'reserve', '1'),
-                               ('Только OVRO', 'reserve', '1'), ('LTE 3', 'main', '1'), ('Чужой', 'reserve', '1')})
+                               ('Только резерв', 'reserve', '1'), ('LTE 3', 'main', '1'), ('Чужой', 'reserve', '1')})
         # без данных о нодах (панели ещё не опрошены) — как раньше: своя панель, первая строка
         lines = exporter.Lines()
         exporter.host_lines(hosts[:2], lines, cfg.panels)
@@ -432,13 +432,13 @@ class MiscTest(unittest.TestCase):
         self.assertEqual(cfg.panels[0].metrics_password, 'p"w')
 
     def test_sites_probes(self):
-        cfg = make_cfg(site=[{'url': 'https://fixerrorvpn.com'}, {'name': 'Панель', 'url': 'https://p.x/', 'keyword': 'Remnawave'}],
+        cfg = make_cfg(site=[{'url': 'https://example.com'}, {'name': 'Панель', 'url': 'https://p.x/', 'keyword': 'Remnawave'}],
                        probe=[{'name': 'ru-msk', 'url': 'https://10.0.0.1:9115/', 'user': 'u', 'password': 'p'}])
-        self.assertEqual([s.name for s in cfg.sites], ['fixerrorvpn.com', 'Панель'])
+        self.assertEqual([s.name for s in cfg.sites], ['example.com', 'Панель'])
         self.assertEqual(cfg.probes[0].url, 'https://10.0.0.1:9115')
         self.assertEqual(cfg.probes[0].host, '10.0.0.1')
         self.assertEqual(cfg.ru_port, 9116)
-        for bad in ({'site': [{'url': 'fixerrorvpn.com'}]}, {'probe': [{'name': 'RU MSK', 'url': 'https://1.1.1.1:9115'}]}):
+        for bad in ({'site': [{'url': 'example.com'}]}, {'probe': [{'name': 'RU MSK', 'url': 'https://1.1.1.1:9115'}]}):
             with self.assertRaises(config.ConfigError):
                 make_cfg(**bad)
         with tempfile.TemporaryDirectory() as d:
