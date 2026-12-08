@@ -91,14 +91,14 @@ A message is short: what happened, where and why — one line per host or node w
 
 ```
 🔴 Хост не работает
-• 🇷🇺 LTE 3 · Основная → CDN 1 — с 16:34 UTC · не работает вход (прокладка, CDN), нода отвечает
+• 🇷🇺 Relay 1 · Основная → Node 1 — с 16:34 UTC · не работает вход (прокладка, CDN), нода отвечает
 ```
 
 The reason in the line: for a host — the verdict (blocked in Russia, broken entry, node not responding, see [Check from Russia](#check-from-russia)); for route checks — timeout, closed connection, refused, TLS or DNS error; for "bypasses ‹check›" — which node's IP the request went out from; for "exits in the wrong place" — the exit country and network; for a website — the response code or "no response"; for a certificate — days left; for "clients vanished" — how many there are now; for "node overloaded" — the CPU or memory percentage. The reason is not part of the alert labels, so a change of reason does not cause extra "recovered" and "down" messages. While something is still down, a reminder comes every `repeat_minutes` (60 min); for certificates — once a day.
 
 | Alert | How it is detected | Sent to |
 |---|---|---|
-| Host is down | the host's verdict is not "works" for two checks in a row: it does not open from any probe in Russia (hosts of Moscow nodes — from the monitoring server), and the reason comes from the monitoring server's checks through the entry and on the node. After the arrow the message names the node the host leads to: "LTE 3 · Reserve → CDN 1" | all chats |
+| Host is down | the host's verdict is not "works" for two checks in a row: it does not open from any probe in Russia (hosts of Moscow nodes — from the monitoring server), and the reason comes from the monitoring server's checks through the entry and on the node. After the arrow the message names the node the host leads to: "Relay 1 · Reserve → Node 1" | all chats |
 | "‹check› is down" (WARP, Psiphon…) | the address of a route check from `[[check]]` does not open through the host | all chats |
 | Traffic bypasses ‹check› | `egress = "other"`: the address opened, but the reply came from the IP of one of the panels' nodes — the request went out directly. Usually the exit is down and the balancer switched to direct. A node that goes online from a different IP than the one in the panel (NAT) is not covered | all chats |
 | ‹Check›: exit not from the node IP | `egress = "node"`: the reply came from a different IP than the node's — the traffic went to another exit | all chats |
@@ -292,7 +292,7 @@ One panel — one `[[panel]]` block:
 | `host_suffix` | a suffix for host names so hosts of different panels don't get mixed up. Empty for the first panel, " · title" for the others |
 | `exclude_nodes` | nodes (names or tags) not to watch. Nodes disabled in the panel are hidden automatically |
 | `geocheck_exclude` | nodes where GeoCheck is not run |
-| `host_exit` | where a host leads, for alerts: `{ "LTE 3" = "CDN 1" }`. Only needed for hosts behind Cloudflare or a relay — when the host address matches a node IP, the node is found automatically |
+| `host_exit` | where a host leads, for alerts: `{ "Relay 1" = "Node 1" }`. Only needed for hosts behind Cloudflare or a relay — when the host address matches a node IP, the node is found automatically |
 | `node_address` | the public IP of a node whose panel address is internal (a node on the panel server itself, `172.18.0.1`): `{ "Panel" = "203.0.113.10" }`. Its node_exporter is scraped at this address, and hosts on this IP find their node |
 | `metrics_url` and login | optional, exact traffic from the panel's `/metrics` (see below) |
 | `[panel.telegram]` | the panel's bot, chat and topic |
@@ -359,22 +359,22 @@ id = "warp"                       # Latin: label, process name, exclusion tag MO
 title = "WARP"                    # how to name it in alerts and on the dashboard
 url = "https://icanhazip.com"     # an address the node routing sends to WARP and that replies with an IP
 egress_asn = [13335]              # the exit must be in the Cloudflare network
-profiles = ["Default Vless EU", "CDN 1"]   # node profiles whose hosts to check
+profiles = ["Default", "CDN"]              # node profiles whose hosts to check
 
 [[check]]
 id = "psiphon"
 title = "Psiphon"
 url = "http://ip-api.com/line/?fields=query"
 egress = "other"                  # exit not from the node IP
-profiles = ["Default Vless EU"]
-alert = "Psiphon does not work through the node: Gemini and NotebookLM do not open."
+profiles = ["Default"]
+alert = "Psiphon does not work through the node: services routed through it do not open."
 
 [[check]]
 id = "usa"
 title = "Cascade to the USA"
 url = "https://icanhazip.com"
 egress_country = ["US"]
-hosts = ["🇺🇸 Америка"]            # one host by name instead of a profile
+hosts = ["🇺🇸 USA"]                # one host by name instead of a profile
 ```
 
 | Field | What it is |
@@ -446,7 +446,7 @@ A host works if it opens for a client in Russia. That is what is checked: **prob
 
 \* An entry that has not opened from the monitoring server even once a day (for example, a relay that UDP from abroad does not reach) cannot tell a failure from a block — the verdict says so.
 
-- Hosts that lead to the probe's own server (for example, Moscow 1 and Moscow 2 with probes on them) are not checked from Russia: the monitoring server checks them.
+- Hosts that lead to the probe's own server (nodes in Russia that host probes) are not checked from Russia: the monitoring server checks them.
 - If probes are silent, the verdict uses those that are connected, and if all are silent — the monitoring server only. That fires the "Probe from Russia is silent" alert.
 - "Through the entry" is only needed for hosts whose entry is not the node itself. Node and port come from the panel: the host's node and its inbound port; an inbound without encryption (behind nginx or a CDN) cannot be reached directly — such hosts are checked through the entry only. The token needs the right to read hosts and config profiles.
 - Probes also check the websites from `[[site]]` (the "from Russia" column).
@@ -486,7 +486,7 @@ Every few hours (every 6 by default) the monitoring checks via the open service 
 [rkn]
 interval_hours = 6          # how often; 1 to 168
 extra = ["example.com"]     # more domains or IPs on top of those found automatically
-exclude = ["USA 1"]         # skip: IPs, domains or node names (known things you need no alert for)
+exclude = ["Node 7"]        # skip: IPs, domains or node names (known things you need no alert for)
 ```
 
 - Matching uses the RKN registry, blocked subnets and CDN lists (antifilter and others) — an unofficial source, results may differ.

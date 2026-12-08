@@ -43,7 +43,7 @@ class Prom:
         return []
 
 
-def alert(name='LTE 3', status='firing', rule='Хост не работает', fp=None, reason='таймаут'):
+def alert(name='Relay 3', status='firing', rule='Хост не работает', fp=None, reason='таймаут'):
     return {'status': status, 'fingerprint': fp or name,
             'labels': {'alertname': rule, 'grafana_folder': 'Remnawave', 'severity': 'critical',
                        'scope': 'all', 'host': name, 'panel_title': 'Основная', 'name': name + ' · Основная'},
@@ -104,7 +104,7 @@ class BotTest(unittest.TestCase):
         method, p = b.fake.sent[0]
         self.assertEqual(method, 'sendRichMessage')
         html = p['rich_message']['html']
-        self.assertIn('LTE 3 · Основная', html)
+        self.assertIn('Relay 3 · Основная', html)
         self.assertIn('<tg-time unix=', html)
         self.assertIn('таймаут', html)
         self.assertIn('data="m:', html)                        # кнопки тишины
@@ -117,7 +117,7 @@ class BotTest(unittest.TestCase):
         self.assertEqual(method, 'sendMessage')
         self.assertNotIn('<tg-', p['text'])
         self.assertNotIn('<li>', p['text'])
-        self.assertIn('• <b>LTE 3', p['text'])
+        self.assertIn('• <b>Relay 3', p['text'])
         self.assertIn('04:15 UTC', p['text'])
         self.assertTrue(p['reply_markup']['inline_keyboard'][0][0]['callback_data'].startswith('m:'))
 
@@ -126,15 +126,15 @@ class BotTest(unittest.TestCase):
         b.on_alert(payload(alert()))
         b.on_alert(payload(alert()))                           # Grafana повторила через 30 мин
         self.assertEqual(len(b.fake.sent), 2)
-        b.on_alert(payload(alert(), alert('LTE 4')))           # добавилось новое — сразу
+        b.on_alert(payload(alert(), alert('Relay 4')))           # добавилось новое — сразу
         self.assertEqual(len(b.fake.sent), 4)
         b.state['last'][next(iter(b.state['last']))]['t'] -= 3600
-        b.on_alert(payload(alert(), alert('LTE 4')))           # прошёл час — напоминаем
+        b.on_alert(payload(alert(), alert('Relay 4')))           # прошёл час — напоминаем
         self.assertEqual(len(b.fake.sent), 6)
 
     def test_mute_and_unmute(self):
         b = self.make()
-        b.on_alert(payload(alert(), alert('LTE 4')))
+        b.on_alert(payload(alert(), alert('Relay 4')))
         gid = next(iter(b.state['msgs']))
         q = {'id': 'q', 'data': f'm:{gid}:60', 'from': {'id': 1, 'first_name': 'Alex'},
              'message': {'chat': {'id': -100}, 'message_id': 1, 'rich_message': {}}}
@@ -145,9 +145,9 @@ class BotTest(unittest.TestCase):
         self.assertIn('Alex', b.fake.edits[0]['rich_message']['html'])
         sent = len(b.fake.sent)
         b.state['last'].clear()
-        b.on_alert(payload(alert(), alert('LTE 4')))           # заглушено — в чат не идёт
+        b.on_alert(payload(alert(), alert('Relay 4')))           # заглушено — в чат не идёт
         self.assertEqual(len(b.fake.sent), sent)
-        b.on_alert(payload(alert('Finland 1')))               # другой хост — идёт
+        b.on_alert(payload(alert('FI 1')))               # другой хост — идёт
         self.assertEqual(len(b.fake.sent), sent + 2)
         q['data'] = f'u:{gid}'
         b.on_callback(q)
@@ -155,15 +155,15 @@ class BotTest(unittest.TestCase):
 
     def test_mute_forever_survives_and_mutes_list(self):
         b = self.make()
-        b.on_alert(payload(alert('USA 1', rule='Блокировка РФ: адрес в списках')))
+        b.on_alert(payload(alert('US 1', rule='Блокировка РФ: адрес в списках')))
         gid = next(iter(b.state['msgs']))
         b.mute(gid, bot.FOREVER, 'Alex')
         b2 = bot.Bot(b.cfg, prom=Prom())                       # после перезапуска reporter
         b2.api.call = FakeApi().call
-        self.assertTrue(b2.muted(alert('USA 1', rule='Блокировка РФ: адрес в списках')))
+        self.assertTrue(b2.muted(alert('US 1', rule='Блокировка РФ: адрес в списках')))
         body, rows = b2.mutes_body()
         self.assertIn('навсегда', body)
-        self.assertIn('USA 1', body)
+        self.assertIn('US 1', body)
         mid = b2.state['mutes'][0]['id']
         self.assertEqual(b2.unmute(mute_id=mid), 1)
 

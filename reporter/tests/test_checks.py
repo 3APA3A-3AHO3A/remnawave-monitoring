@@ -21,11 +21,11 @@ def read(path, as_json=False):
 
 CHECKS = [
     {'id': 'warp', 'title': 'WARP', 'url': 'https://icanhazip.com', 'egress_asn': ['AS13335'],
-     'profiles': ['Default Vless EU']},
+     'profiles': ['Default EU']},
     {'id': 'psiphon', 'title': 'Psiphon', 'url': 'http://ip-api.com/line/?fields=query', 'egress': 'other',
-     'profiles': ['Default Vless EU'], 'alert': 'Gemini не работает.'},
+     'profiles': ['Default EU'], 'alert': 'Gemini не работает.'},
     {'id': 'usa', 'title': 'Каскад в США', 'url': 'https://icanhazip.com', 'egress_country': ['us'],
-     'hosts': ['Америка']},
+     'hosts': ['US']},
 ]
 
 
@@ -101,10 +101,10 @@ class ConfigChecksTest(unittest.TestCase):
         cfg = make_cfg(check=CHECKS)
         warp, psi, usa = cfg.route_checks
         self.assertEqual(warp.egress_asn, {13335})
-        self.assertEqual(warp.profiles, {'default vless eu'})
+        self.assertEqual(warp.profiles, {'default eu'})
         self.assertEqual(warp.skip_tag, 'MONITORING_NO_WARP')
         self.assertEqual(usa.egress_country, {'US'})
-        self.assertEqual(usa.hosts, {'Америка'})
+        self.assertEqual(usa.hosts, {'US'})
         self.assertFalse(any(c.legacy for c in cfg.route_checks))
         self.assertEqual(make_cfg(check=[]).route_checks, [])        # проверок маршрутов нет вовсе
 
@@ -121,10 +121,10 @@ class ConfigChecksTest(unittest.TestCase):
 
     def test_applies(self):
         warp, psi, usa = make_cfg(check=CHECKS).route_checks
-        self.assertTrue(warp.applies('Польша', ['uuid-1', 'Default Vless EU']))
-        self.assertFalse(warp.applies('Москва', ['Default Vless RU']))
-        self.assertTrue(usa.applies('Америка', []))
-        self.assertFalse(usa.applies('Польша', ['Default Vless EU']))
+        self.assertTrue(warp.applies('PL', ['uuid-1', 'Default EU']))
+        self.assertFalse(warp.applies('RU', ['Default RU']))
+        self.assertTrue(usa.applies('US', []))
+        self.assertFalse(usa.applies('PL', ['Default EU']))
         self.assertTrue(make_cfg().route_checks[0].applies('Любой', []))   # без profiles и hosts — всем
 
     def test_migrate_round_trip(self):
@@ -138,27 +138,27 @@ class ConfigChecksTest(unittest.TestCase):
 
 
 class SelectTest(unittest.TestCase):
-    NODES = [{'panel': 'main', 'name': 'Poland 1', 'ip': '1.1.1.1', 'profiles': ['p-eu', 'Default Vless EU']},
-             {'panel': 'main', 'name': 'Node RU 2', 'ip': '2.2.2.2', 'profiles': ['p-ru', 'Default Vless RU']},
-             {'panel': 'reserve', 'name': 'USA 1', 'ip': '3.3.3.3', 'profiles': ['p-us', 'VLESS USA']}]
+    NODES = [{'panel': 'main', 'name': 'PL 1', 'ip': '1.1.1.1', 'profiles': ['p-eu', 'Default EU']},
+             {'panel': 'main', 'name': 'RU 2', 'ip': '2.2.2.2', 'profiles': ['p-ru', 'Default RU']},
+             {'panel': 'reserve', 'name': 'US 1', 'ip': '3.3.3.3', 'profiles': ['p-us', 'Default US']}]
 
     def test_by_profile_and_name(self):
         cfg = make_cfg(check=CHECKS)
         main, res = cfg.panels
-        main.host_exit = {'LTE 3': 'Poland 1'}
+        main.host_exit = {'Relay 3': 'PL 1'}
         checks, hosts = links.combine([(main, [
-            {'outbound': vless('1.1.1.1'), 'host': 'Польша', 'lite': False, 'skip': []},
-            {'outbound': vless('2.2.2.2'), 'host': 'Москва 2', 'lite': False, 'skip': []},
-            {'outbound': vless('2.2.2.2', port=8443), 'host': 'Америка', 'lite': False, 'skip': []},
-            {'outbound': vless('9.9.9.9'), 'host': 'LTE 3', 'lite': False, 'skip': ['psiphon']},
+            {'outbound': vless('1.1.1.1'), 'host': 'PL', 'lite': False, 'skip': []},
+            {'outbound': vless('2.2.2.2'), 'host': 'РФ 2', 'lite': False, 'skip': []},
+            {'outbound': vless('2.2.2.2', port=8443), 'host': 'US', 'lite': False, 'skip': []},
+            {'outbound': vless('9.9.9.9'), 'host': 'Relay 3', 'lite': False, 'skip': ['psiphon']},
             {'outbound': vless('8.8.8.8'), 'host': 'Неизвестный', 'lite': False, 'skip': []},
             {'outbound': vless('1.1.1.1', port=9443), 'host': 'Лёгкий', 'lite': True, 'skip': []}])],
             cfg.route_checks, self.NODES)
         by = {c['name']: c['checks'] for c in checks}
-        self.assertEqual(by['Польша'], {'warp', 'psiphon'})        # профиль EU
-        self.assertEqual(by['Москва 2'], set())                    # профиль RU — ничего
-        self.assertEqual(by['Америка'], {'usa'})                   # по названию
-        self.assertEqual(by['LTE 3'], {'warp'})                    # host_exit → Poland 1, Psiphon снят тегом
+        self.assertEqual(by['PL'], {'warp', 'psiphon'})        # профиль EU
+        self.assertEqual(by['РФ 2'], set())                    # профиль RU — ничего
+        self.assertEqual(by['US'], {'usa'})                   # по названию
+        self.assertEqual(by['Relay 3'], {'warp'})                    # host_exit → PL 1, Psiphon снят тегом
         self.assertEqual(by['Неизвестный'], set())                 # нода не нашлась
         self.assertEqual(by['Лёгкий'], set())
 
@@ -186,17 +186,17 @@ class SelectTest(unittest.TestCase):
             cfg.links_file_xray = os.path.join(d, 'monitor-xray.txt')
             orig, orig_map = links.panel_links, links.node_map
             links.panel_links = lambda rw, p, rc=(), **k: [
-                {'outbound': vless('1.1.1.1'), 'host': 'Польша', 'lite': False, 'skip': []},
-                {'outbound': vless('2.2.2.2'), 'host': 'Америка', 'lite': False, 'skip': []}] if p.id == 'main' else []
+                {'outbound': vless('1.1.1.1'), 'host': 'PL', 'lite': False, 'skip': []},
+                {'outbound': vless('2.2.2.2'), 'host': 'US', 'lite': False, 'skip': []}] if p.id == 'main' else []
             links.node_map = lambda *a, **k: self.NODES
             try:
                 links.refresh(cfg, {'main': None, 'reserve': None})
             finally:
                 links.panel_links, links.node_map = orig, orig_map
             names = lambda f: [c['remarks'] for c in read(os.path.join(d, f), True)]
-            self.assertEqual(names('monitor-warp.txt'), ['Польша'])
-            self.assertEqual(names('monitor-usa.txt'), ['Америка'])
-            self.assertEqual(names('monitor-xray.txt'), ['Польша', 'Америка'])
+            self.assertEqual(names('monitor-warp.txt'), ['PL'])
+            self.assertEqual(names('monitor-usa.txt'), ['US'])
+            self.assertEqual(names('monitor-xray.txt'), ['PL', 'US'])
 
 
 class RenderChecksTest(unittest.TestCase):
