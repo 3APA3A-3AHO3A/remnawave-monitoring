@@ -91,6 +91,10 @@ repeat_minutes = 60
 # «ест много памяти», если процесс дольше 15 минут занимает больше N МБ
 panel_lag_ms = 200
 panel_memory_mb = 1024
+# «Нода перегружена»: load5 на ядро и доля занятой памяти дольше N минут
+# node_load = 0.9
+# node_memory = 0.9
+# node_overload_minutes = 15
 
 [geocheck]
 bad_countries = ["RU", "BY"]   # подсвечивать, если сервис видит ноду в этих странах
@@ -152,6 +156,16 @@ ping_url = ""
 # token = ""               # API-токен cheburcheck (по заявке): сканеры в сетях операторов РФ
 # probe_interval_minutes = 30   # сканерами — по одному адресу раз в столько минут
 
+# ─── Удалённые прокси ───────────────────────────────────────
+# SOCKS/HTTP-аутбаунды с внешним адресом (proxy-usa, proxy-de…) из конфиг-профилей, к которым
+# привязаны ноды: reporter раз в interval секунд подключается к ним с тем же логином, что и
+# ноды, и открывает страницу. Алерт «Прокси не отвечает». Логин и пароль никуда не пишутся.
+# Нужно право токена Config Profiles: Get computed config profile by uuid.
+# [proxies]
+# enabled = true
+# interval = 60
+# exclude = []             # теги аутбаундов или "адрес:порт" — например, прокси, который пускает только IP нод
+
 # ─── Серверы нод (node_exporter) ────────────────────────────
 # Диск, swap, conntrack и занятость процессора нод — блок «Серверы нод» на дашборде.
 # На нодах нужен node_exporter (sudo apt install prometheus-node-exporter) и порт,
@@ -166,7 +180,7 @@ ping_url = ""
 #
 # API-токен (Настройки → API-токены), только чтение:
 #   Users: Get user by username · Subscriptions: Get Raw Subscription by Short UUID ·
-#   Nodes: Get nodes · Hosts: Get hosts · Config Profiles: Get config profiles ·
+#   Nodes: Get nodes · Hosts: Get hosts · Config Profiles: Get config profiles, Get computed config profile by uuid ·
 #   Connections: Request Geocheck for Node, Get Geocheck for Node by Job ID ·
 #   System: Get Stats, Get Nodes Metrics, Get Stats Digest, Get Remnawave Information,
 #   Get Remnawave Health

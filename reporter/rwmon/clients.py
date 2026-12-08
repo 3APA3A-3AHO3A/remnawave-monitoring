@@ -102,6 +102,12 @@ class Remnawave:
         res = self._call('GET', '/api/config-profiles') or {}
         return res.get('configProfiles') or [] if isinstance(res, dict) else []
 
+    def computed_config(self, uuid):
+        """Собранный конфиг профиля (со сниппетами) — там аутбаунды с адресами прокси.
+        Нужно право токена Config Profiles: Get computed config profile by uuid."""
+        res = self._call('GET', f'/api/config-profiles/{uuid}/computed-config') or {}
+        return (res.get('config') or {}) if isinstance(res, dict) else {}
+
     def user_by_username(self, username):
         return self._call('GET', '/api/users/by-username/' + urllib.parse.quote(username))
 

@@ -788,6 +788,72 @@ def build(checks=None, servers=False, probes=(), scanners=False):
         p.append(row('Серверы нод: процессор, память, диск', y, [servers_table] + graphs))
         y += 1
 
+    # Выходы и прокси: локальные выходы нод (cron rwmon-egress) и удалённые SOCKS/HTTP из профилей
+    def egress_q(expr, ref):
+        return target(f'max by (panel_title, node_name, egress) (({expr}) {BY_NODE})', ref,
+                      instant=True, fmt='table')
+    up_map = [{'type': 'value', 'options': {'1': {'text': 'работает', 'color': GREEN},
+                                            '0': {'text': 'не работает', 'color': RED}}}]
+    warp_map = [{'type': 'value', 'options': {'1': {'text': 'warp=on', 'color': GREEN},
+                                              '0': {'text': 'warp=off', 'color': GREY}}}]
+    status_col = dict(custom__width=100, custom__align='center', custom__cellOptions={'type': 'color-text'})
+    exits = []
+    if servers:
+        exits.append(table('Выходы нод: WARP, warp-cli, Psiphon', {'h': 12, 'w': 24, 'x': 0, 'y': y + 1}, [
+            egress_q('rwmon_egress_up', 'U'),
+            egress_q('rwmon_egress_cloudflare_warp', 'W'),
+            egress_q('rwmon_egress_latency_seconds', 'L'),
+            target('max by (panel_title, node_name, egress, ip, country) '
+                   f'((rwmon_egress_exit_info) {BY_NODE})', 'I', instant=True, fmt='table'),
+        ], [
+            {'id': 'merge', 'options': {}},
+            {'id': 'organize', 'options': {
+                'excludeByName': {'Time': True, 'Value #I': True},
+                'indexByName': {'panel_title': 0, 'node_name': 1, 'egress': 2, 'Value #U': 3, 'Value #W': 4,
+                                'Value #L': 5, 'ip': 6, 'country': 7},
+                'renameByName': {'panel_title': 'Панель', 'node_name': 'Нода', 'egress': 'Выход',
+                                 'Value #U': 'Состояние', 'Value #W': 'Cloudflare', 'Value #L': 'Время',
+                                 'ip': 'IP выхода', 'country': 'Страна'}}},
+        ], [
+            by_name('Панель', custom__width=105, color={'mode': 'fixed', 'fixedColor': GREY},
+                    custom__cellOptions={'type': 'color-text'}),
+            by_name('Нода', custom__minWidth=140),
+            by_name('Выход', custom__width=90),
+            by_name('Состояние', mappings=up_map, **status_col),
+            by_name('Cloudflare', mappings=warp_map, **status_col),
+            by_name('Время', unit='s', decimals=2, custom__width=80, custom__align='right'),
+            by_name('Страна', custom__width=70, custom__align='center'),
+        ], desc='Cron rwmon-egress на каждой ноде (fixerror-node, меню 2 → 31) раз в минуту открывает '
+                'Cloudflare trace через каждый выход Xray, который есть на ноде: интерфейс warp, SOCKS '
+                'warp-cli (6000), SOCKS Psiphon (1080) и напрямую (direct). Cloudflare: warp=on — трафик '
+                'действительно идёт через WARP. Нет строк по ноде — cron не установлен.',
+            sort=[{'displayName': 'Состояние', 'desc': False}]))
+    exits.append(table('Удалённые прокси из профилей', {'h': 8, 'w': 24, 'x': 0, 'y': y + 13}, [
+        target('max by (tag, server, protocol, panels, profiles) (rwmon_proxy_up)', 'U', instant=True,
+               fmt='table'),
+        target('max by (tag, server, protocol, panels, profiles) (rwmon_proxy_latency_seconds)', 'L',
+               instant=True, fmt='table'),
+        target('max by (tag, server, protocol, panels, profiles, ip) (rwmon_proxy_exit_info)', 'I',
+               instant=True, fmt='table'),
+    ], [
+        {'id': 'merge', 'options': {}},
+        {'id': 'organize', 'options': {
+            'excludeByName': {'Time': True, 'Value #I': True},
+            'indexByName': {'tag': 0, 'server': 1, 'protocol': 2, 'Value #U': 3, 'Value #L': 4, 'ip': 5,
+                            'panels': 6, 'profiles': 7},
+            'renameByName': {'tag': 'Аутбаунд', 'server': 'Сервер', 'protocol': 'Протокол',
+                             'Value #U': 'Состояние', 'Value #L': 'Время', 'ip': 'IP выхода',
+                             'panels': 'Панели', 'profiles': 'Профили'}}},
+    ], [
+        by_name('Состояние', mappings=up_map, **status_col),
+        by_name('Время', unit='s', decimals=2, custom__width=80, custom__align='right'),
+        by_name('Протокол', custom__width=80),
+    ], desc='SOCKS и HTTP-аутбаунды из конфиг-профилей, к которым привязаны ноды (proxy-usa, proxy-de…). '
+            'reporter раз в минуту подключается к ним с тем же логином, что и ноды, и открывает страницу. '
+            'Логин и пароль в метрики не попадают.'))
+    p.append(row('Выходы и прокси', y, exits))
+    y += 1
+
     # Проверки подробно: из РФ по пробам и с сервера мониторинга
     detail = [
         history('Из РФ: история по хостам', {'h': 12, 'w': 24, 'x': 0, 'y': y + 1},
