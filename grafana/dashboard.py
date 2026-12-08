@@ -848,7 +848,7 @@ def build(checks=None, servers=False, probes=(), scanners=False):
         by_name('Состояние', mappings=up_map, **status_col),
         by_name('Время', unit='s', decimals=2, custom__width=80, custom__align='right'),
         by_name('Протокол', custom__width=80),
-    ], desc='SOCKS и HTTP-аутбаунды из конфиг-профилей, к которым привязаны ноды (proxy-usa, proxy-de…). '
+    ], desc='SOCKS и HTTP-аутбаунды из конфиг-профилей, к которым привязаны ноды (proxy-us, proxy-eu…). '
             'reporter раз в минуту подключается к ним с тем же логином, что и ноды, и открывает страницу. '
             'Логин и пароль в метрики не попадают.'))
     p.append(row('Выходы и прокси', y, exits))

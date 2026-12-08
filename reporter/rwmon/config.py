@@ -219,7 +219,7 @@ def _time(value, name):
 
 
 def _host_exit(value, where):
-    """host_exit = { "LTE 3" = "CDN 1 · FixErrorVPN" } — куда ведёт хост, если по адресу этого не понять
+    """host_exit = { "Relay 1" = "Node 1 · Основная" } — куда ведёт хост, если по адресу этого не понять
     (хост через Cloudflare или промежуточный сервер)."""
     if value is None:
         return {}
