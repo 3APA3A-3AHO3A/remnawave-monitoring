@@ -108,7 +108,7 @@ def panel_extras(rw):
 
 def merged_name(hosts, cfg):
     """Один сервер в двух панелях (через маппер) — одной строкой:
-    «Канада · FixErrorVPN + OVRO» или «Швеция 2 · OVRO / Швеция 3 · FixErrorVPN»."""
+    «Канада · Основная + Резерв» или «Швеция 2 · Резерв / Швеция 3 · Основная»."""
     titles = {p.id: p.title for p in cfg.panels}
     hosts = sorted(set(hosts), key=lambda x: (x[1], x[0]))
     if not cfg.multi:
