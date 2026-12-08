@@ -41,7 +41,7 @@ Monitoring for [Remnawave](https://docs.rw) nodes: Grafana dashboards, alerts an
 - **Route checks from the config** — `[[check]]` blocks: what to open through a host and where the exit must be (not the node IP, the node IP, a country, a network). Hosts are picked by the node's config profile. Details — [Route checks](#route-checks).
 - **Multiple panels** — each with its own chat and topic. Identical hosts in different panels are checked once.
 - **Check from Russia** — probes on servers in Russia connect to every host like a client app does: you see whether the host works for clients in Russia. The monitoring server checks the same host through its entry and directly on the node — so it is clear where it broke. Details — [Check from Russia](#check-from-russia).
-- **Exits and proxies** — every Xray exit is checked on its own: WARP (interface and warp-cli) and Psiphon on each node, remote SOCKS/HTTP outbounds (proxy-usa, proxy-de…) from the monitoring server with the nodes' credentials. Details — [Exits and proxies](#exits-and-proxies).
+- **Exits and proxies** — every Xray exit is checked on its own: WARP (interface and warp-cli) and Psiphon on each node, remote SOCKS/HTTP outbounds (proxy-us, proxy-eu…) from the monitoring server with the nodes' credentials. Details — [Exits and proxies](#exits-and-proxies).
 - **Node servers** — optional: disk, swap, the connection table and real CPU usage from [node_exporter](https://github.com/prometheus/node_exporter) on the nodes. Details — [Node servers](#node-servers).
 - **Russian blocklists** — every few hours all node IPs and the service's domains are checked against Russian blocklists via [cheburcheck.ru](https://cheburcheck.ru): the RKN registry, blocked subnets and CDNs. With an API token, also with cheburcheck scanners inside Russian operators' networks: you see which ISPs block an address with TSPU, by SNI or by DNS spoofing. Details — [Russian blocklists](#russian-blocklists).
 - **Websites and an external watchdog** — checks for your sales site and subscription page, certificate expiry, and a Healthchecks.io ping in case the monitoring server itself goes down.
@@ -114,8 +114,12 @@ The reason in the line: for a host — the verdict (blocked in Russia, broken en
 | Probe from Russia is silent | a probe has not sent results for 10 minutes: the host verdict is computed without it (without all probes — from the monitoring server only) | all chats |
 | Website down / from Russia | a page from `[[site]]` does not respond from the monitoring server or from the probes in Russia | all chats |
 | Certificate expires soon | the site has less than 14 days left | all chats |
-| Node overloaded | load above 0.9 per core or more than 90% memory used for 15 minutes | all chats |
+| Node overloaded | load above 0.9 per core or more than 90% memory used for 15 minutes (thresholds: `[alerts] node_load`, `node_memory`, `node_overload_minutes`) | all chats |
 | Geo databases not updating | `[node_exporter]`: geoip.dat or geosite.dat on a node is older than 2 days (the age is written by the `rwmon-geodata` cron from [fixerror-node](https://github.com/3APA3A-3AHO3A/fixerror-node)). The core stopped updating them: the geodata block is gone from the profile or the node can't reach GitHub | all chats |
+| Exit down on node | `[node_exporter]` and the `rwmon-egress` cron on the node ([fixerror-node](https://github.com/3APA3A-3AHO3A/fixerror-node), menu 2 → 31): an exit (warp, warpcli, psiphon) has not opened the page for 3 minutes while the node itself reaches the internet directly. Or the check on the node has not run for 5 minutes | all chats |
+| WARP not via Cloudflare | the WARP exit answers, but Cloudflare trace shows `warp=off` | all chats |
+| Proxy not responding | a remote SOCKS/HTTP outbound from the profiles has not worked for 3 minutes: timeout, refused, wrong credentials | all chats |
+| Node metrics missing | `[node_exporter]`: Prometheus has not been able to scrape the node for 10 minutes — usually the node firewall still allows 9100 only from the old monitoring IP | all chats |
 | Hosts are not checked | the host exists in the panel but the checker does not see it (e.g. xray-checker failed to load the list) | all chats |
 | reporter / host checks not working | the monitoring itself is broken | all chats |
 
@@ -136,7 +140,7 @@ Commands (only for `admins`):
 | `/status` | nodes per panel, hosts per check, websites, blocklists, how many alerts are firing; "What is firing" lists them, muted ones marked |
 | `/mutes` | what is muted, until when and by whom; restore one by one or all |
 | `/work` | maintenance mode for an hour: alerts arrive without sound and marked "maintenance", and the daily report marks that time so restarts don't read as failures; buttons "+1 hour" and "End maintenance" |
-| `/settings` | turn alert groups on or off (nodes and hosts, probes from Russia, blocklists, panels, websites and certificates, the monitoring itself) and the daily report; how often to remind while it is still broken (30 min – 6 h); quiet hours — messages arrive without sound |
+| `/settings` | turn alert groups on or off (nodes and hosts, probes from Russia, blocklists, panels, websites and certificates, exits and proxies, the monitoring itself) and the daily report; how often to remind while it is still broken (30 min – 6 h); quiet hours — messages arrive without sound |
 
 Messages are Telegram rich messages (tables, collapsible blocks, time in the reader's time zone). If the client or Telegram rejects them, the same goes out as a regular message with buttons. Mutes and settings are stored by reporter (`bot.json` in its volume) and survive restarts; Grafana still sees every alert as is.
 
@@ -203,6 +207,7 @@ One HTML report for the day is attached: cards with the key numbers, a timeline 
    - Subscriptions: Get Raw Subscription by Short UUID — host tags: which hosts to check;
    - Nodes: Get nodes — nodes, their countries and status;
    - Hosts: Get hosts and Config Profiles: Get config profiles — a host's node and inbound port: hosts behind a relay or CDN are also checked on the node directly, route checks pick hosts by profile name (`profiles`). Without them hosts are checked only through the entry, and `profiles` take UUIDs;
+   - Config Profiles: Get computed config profile by uuid — remote proxy outbounds (SOCKS/HTTP) from the profiles, for the "Proxy not responding" check. Without it this check stays silent, and the reporter log names the missing permission;
    - Connections: Request Geocheck for Node, Get Geocheck for Node by Job ID — GeoCheck;
    - System: Get Stats, Get Nodes Metrics, Get Stats Digest — users, node clients and traffic, the report; Get Remnawave Information, Get Remnawave Health — version and health of the panel itself.
 2. **A service user**, e.g. `monitoring`:
@@ -508,11 +513,25 @@ probe_interval_minutes = 30  # how often the next address is checked, minutes; 5
 
 ### Exits and proxies
 
-**Exits on nodes** (WARP via the `warp` interface, warp-cli SOCKS on 6000, Psiphon SOCKS on 1080) listen on the node only, so a cron job on the node checks them: [fixerror-node](https://github.com/3APA3A-3AHO3A/fixerror-node), menu 2 → 31. Once a minute it opens Cloudflare trace through every exit present and directly; the result (up, exit IP and country, `warp=on`, latency) goes to node_exporter. Needs `[node_exporter]`. Alerts: "Exit down on node" (3 minutes, while the node itself is online) and "WARP not via Cloudflare".
+The host check and `[[check]]` look at the client's whole path: did the address open through the host. When a rule leads to a balancer with a fallback exit, the failure of one exit is invisible that way. So every exit is also checked on its own.
 
-**Remote proxies** (SOCKS/HTTP outbounds with a public address): reporter reads them from the computed config of every profile that has nodes and connects once a minute with the nodes' credentials. Alert "Proxy not responding" with the reason. Needs the token permission Config Profiles → Get computed config profile by uuid. `[proxies] enabled / interval / exclude`. Credentials stay in memory only.
+**Exits on nodes** (WARP via the `warp` interface, warp-cli SOCKS on 6000, Psiphon SOCKS on 1080). They listen on the node only, so a cron job on the node checks them: [fixerror-node](https://github.com/3APA3A-3AHO3A/fixerror-node), menu 2 → 31 (also installed by a full install). Once a minute it opens Cloudflare trace through every exit the node has, and directly. The result — up or not, exit IP and country, `warp=on`, latency — goes to node_exporter. Needs `[node_exporter]`.
 
-**Node metrics missing** — alert when Prometheus cannot scrape a node's node_exporter for 10 minutes.
+- "Exit down on node" — the exit has not answered for 3 minutes while the node reaches the internet directly. If direct fails too, it is not about the exit, and there is no alert.
+- "WARP not via Cloudflare" — WARP answers, but the traffic bypasses Cloudflare.
+- The dashboard has an "Exits and proxies" block: a row per exit of each node.
+
+**Remote proxies** (`proxy-us`, `proxy-eu` and other SOCKS/HTTP outbounds with a public address). reporter takes them from the computed config of every profile that has nodes attached, and connects to them once a minute with the same credentials the nodes use. The same proxy in different profiles and panels is checked once. A new proxy in a profile is picked up on its own.
+
+```toml
+[proxies]
+enabled = true
+interval = 60
+exclude = []      # tags or "address:port" — e.g. a proxy that only accepts node IPs
+```
+
+- Proxy credentials live only in reporter's memory: they never reach metrics, logs or disk.
+- A proxy that only accepts node IPs shows "wrong credentials or refused" from the monitoring server — add it to `exclude` or allow the monitoring IP.
 
 ### Node servers
 
@@ -533,7 +552,7 @@ The panel API does not show everything: no disk, swap or kernel connection table
 - The monitoring learns which nodes to scrape from the panels (node address) — a new node shows up on the charts by itself. Nodes with an internal address (a node on the panel server itself) are skipped; a node in two panels is scraped once.
 - Only what the charts need is stored: CPU, memory, swap, the root partition, conntrack, network, disk I/O, uptime — a few hundred series per node.
 - The dashboard gets a collapsed "Node servers" block: a table (metrics available, CPU, RAM, Swap, disk and free space, conntrack, disk I/O, time since reboot) and charts with a 90% line. The "Panel" and "Node" selectors apply.
-- No alerts on these metrics yet.
+- Alerts: "Node metrics missing" (node_exporter silent for 10 minutes) and "Geo databases not updating"; exits — see [Exits and proxies](#exits-and-proxies).
 
 </details>
 
