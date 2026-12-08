@@ -91,7 +91,7 @@ A message is short: what happened, where and why — one line per host or node w
 
 ```
 🔴 Хост не работает
-• 🇷🇺 LTE 3 · Main → CDN 1 — с 16:34 UTC · не работает вход (прокладка, CDN), нода отвечает
+• 🇷🇺 LTE 3 · Основная → CDN 1 — с 16:34 UTC · не работает вход (прокладка, CDN), нода отвечает
 ```
 
 The reason in the line: for a host — the verdict (blocked in Russia, broken entry, node not responding, see [Check from Russia](#check-from-russia)); for route checks — timeout, closed connection, refused, TLS or DNS error; for "bypasses ‹check›" — which node's IP the request went out from; for "exits in the wrong place" — the exit country and network; for a website — the response code or "no response"; for a certificate — days left; for "clients vanished" — how many there are now; for "node overloaded" — the CPU or memory percentage. The reason is not part of the alert labels, so a change of reason does not cause extra "recovered" and "down" messages. While something is still down, a reminder comes every `repeat_minutes` (60 min); for certificates — once a day.

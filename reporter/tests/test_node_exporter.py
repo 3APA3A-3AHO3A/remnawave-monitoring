@@ -17,7 +17,7 @@ class PublicPanel(FakePanel):
 
     def nodes(self):
         nodes = super().nodes()
-        nodes[0]['address'] = '45.154.58.229'
+        nodes[0]['address'] = '8.8.4.4'
         nodes[1]['address'] = '172.18.0.1'
         return nodes
 
@@ -47,7 +47,7 @@ class NodeExporterConfigTest(unittest.TestCase):
 
 class NodeTargetsTest(unittest.TestCase):
     def test_public_only(self):
-        self.assertTrue(exporter.is_public_ip('45.154.58.229'))
+        self.assertTrue(exporter.is_public_ip('8.8.4.4'))
         for ip in ('172.18.0.1', '10.1.2.3', '127.0.0.1', '', 'host.example'):
             self.assertFalse(exporter.is_public_ip(ip), ip)
 
@@ -56,12 +56,12 @@ class NodeTargetsTest(unittest.TestCase):
         targets = {}
         exporter.collect_panel(p, PublicPanel(), exporter.Lines(), {}, node_targets=targets)
         # нода на сервере панели (внутренний адрес) и выключенная нода в список не попадают
-        self.assertEqual(targets, {'45.154.58.229': {'panel': 'main', 'node_uuid': 'u1'}})
+        self.assertEqual(targets, {'8.8.4.4': {'panel': 'main', 'node_uuid': 'u1'}})
 
     def test_node_address_for_panel_node(self):
         """Нода на сервере панели: в панели адрес внутренний, node_address даёт публичный — она
         попадает в опрос, а её IP — в «IP ноды → название» (хосты узнают свою ноду)."""
-        cfg = make_cfg(panel=[{'id': 'reserve', 'title': 'Reserve', 'api_url': 'https://r.example', 'api_token': 't',
+        cfg = make_cfg(panel=[{'id': 'reserve', 'title': 'Резерв', 'api_url': 'https://r.example', 'api_token': 't',
                                'node_address': {'Panel': '7.7.9.52'},
                                'telegram': {'bot_token': '2:y', 'chat_id': '-200'}}])
         p = cfg.panels[0]

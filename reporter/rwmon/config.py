@@ -109,7 +109,7 @@ class RouteCheck:
 
 @dataclass
 class Site:
-    name: str                  # как подписывать: «Сайт», «Панель Reserve»
+    name: str                  # как подписывать: «Сайт», «Панель 2»
     url: str
     keyword: str = ''          # если задано — страница должна содержать этот текст
     any_status: bool = False   # любой HTTP-ответ (даже 404/502) = сервер жив
