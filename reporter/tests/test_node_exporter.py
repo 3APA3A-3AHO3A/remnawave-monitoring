@@ -13,7 +13,7 @@ from rwmon import config, exporter, render                   # noqa: E402
 
 
 class PublicPanel(FakePanel):
-    """Как FakePanel, но у Poland 1 публичный адрес, а у ноды на сервере панели — внутренний."""
+    """Как FakePanel, но у PL 1 публичный адрес, а у ноды на сервере панели — внутренний."""
 
     def nodes(self):
         nodes = super().nodes()
@@ -62,14 +62,14 @@ class NodeTargetsTest(unittest.TestCase):
         """Нода на сервере панели: в панели адрес внутренний, node_address даёт публичный — она
         попадает в опрос, а её IP — в «IP ноды → название» (хосты узнают свою ноду)."""
         cfg = make_cfg(panel=[{'id': 'reserve', 'title': 'Резерв', 'api_url': 'https://r.example', 'api_token': 't',
-                               'node_address': {'Panel': '143.246.198.52'},
+                               'node_address': {'Panel': '6.6.7.52'},
                                'telegram': {'bot_token': '2:y', 'chat_id': '-200'}}])
         p = cfg.panels[0]
-        self.assertEqual(p.node_address, {'Panel': '143.246.198.52'})
+        self.assertEqual(p.node_address, {'Panel': '6.6.7.52'})
         targets, ips = {}, {}
         exporter.collect_panel(p, PublicPanel(), exporter.Lines(), {}, node_targets=targets, node_ips=ips)
-        self.assertEqual(targets['143.246.198.52'], {'panel': 'reserve', 'node_uuid': 'u2'})
-        self.assertEqual(ips['143.246.198.52'], 'Panel')
+        self.assertEqual(targets['6.6.7.52'], {'panel': 'reserve', 'node_uuid': 'u2'})
+        self.assertEqual(ips['6.6.7.52'], 'Panel')
         with self.assertRaises(config.ConfigError):
             make_cfg(panel=[{'id': 'r', 'title': 'R', 'api_url': 'https://r.example', 'api_token': 't',
                              'node_address': {'Panel': 'panel.example'},

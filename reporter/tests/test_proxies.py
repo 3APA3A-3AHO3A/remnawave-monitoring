@@ -39,7 +39,7 @@ class FakeSocks(socketserver.BaseRequestHandler):
         data = b''
         while b'\r\n\r\n' not in data:
             data += s.recv(1024)
-        s.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\n151.247.52.23\n')
+        s.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\n7.7.8.23\n')
 
 
 class Server:
@@ -59,7 +59,7 @@ class CheckTest(unittest.TestCase):
         with Server() as port:
             r = proxies.check_one('socks', '127.0.0.1', port, 'user', PASSWORD, timeout=3)
         self.assertEqual(r['up'], 1)
-        self.assertEqual(r['ip'], '151.247.52.23')
+        self.assertEqual(r['ip'], '7.7.8.23')
 
     def test_socks_bad_password(self):
         with Server() as port:
@@ -79,16 +79,16 @@ COMPUTED = {'outbounds': [
     {'tag': 'DIRECT', 'protocol': 'freedom'},
     {'tag': 'warpcli', 'protocol': 'socks', 'settings': {'servers': [{'address': '127.0.0.1', 'port': 6000}]}},
     {'tag': 'psiphon-out', 'protocol': 'socks', 'settings': {'servers': [{'address': '172.17.0.1', 'port': 1080}]}},
-    {'tag': 'proxy-usa', 'protocol': 'socks', 'settings': {'servers': [
-        {'address': '151.247.52.23', 'port': 50101, 'users': [{'user': 'user', 'pass': PASSWORD}]}]}},
-    {'tag': 'proxy-de', 'protocol': 'socks',
-     'settings': {'address': '146.247.113.161', 'port': 50101, 'user': 'user', 'pass': PASSWORD}},
+    {'tag': 'proxy-us', 'protocol': 'socks', 'settings': {'servers': [
+        {'address': '7.7.8.23', 'port': 50101, 'users': [{'user': 'user', 'pass': PASSWORD}]}]}},
+    {'tag': 'proxy-eu', 'protocol': 'socks',
+     'settings': {'address': '7.7.8.161', 'port': 50101, 'user': 'user', 'pass': PASSWORD}},
 ]}
 
 
 class ProfilePanel(FakePanel):
     def config_profiles(self):
-        return [{'uuid': 'p1', 'name': 'Default Vless EU', 'nodes': [{'uuid': 'n1'}]},
+        return [{'uuid': 'p1', 'name': 'Default EU', 'nodes': [{'uuid': 'n1'}]},
                 {'uuid': 'p2', 'name': 'Empty', 'nodes': []}]
 
     def computed_config(self, uuid):
@@ -100,26 +100,26 @@ class DiscoverTest(unittest.TestCase):
     def test_from_config_remote_only(self):
         found = proxies.from_config(COMPUTED)
         self.assertEqual([(t, h) for t, _, h, *_ in found],
-                         [('proxy-usa', '151.247.52.23'), ('proxy-de', '146.247.113.161')])
+                         [('proxy-us', '7.7.8.23'), ('proxy-eu', '7.7.8.161')])
 
     def test_discover_dedup_and_exclude(self):
-        cfg = make_cfg(proxies={'exclude': ['proxy-de']})
+        cfg = make_cfg(proxies={'exclude': ['proxy-eu']})
         clients = {p.id: ProfilePanel() for p in cfg.panels}
         found = proxies.discover(cfg, clients)
-        self.assertEqual([k[1] for k in found], ['151.247.52.23'])
-        info = found[('socks', '151.247.52.23', 50101, 'user')]
-        self.assertEqual(info['tags'], {'proxy-usa'})
+        self.assertEqual([k[1] for k in found], ['7.7.8.23'])
+        info = found[('socks', '7.7.8.23', 50101, 'user')]
+        self.assertEqual(info['tags'], {'proxy-us'})
 
     def test_lines_without_password(self):
         cfg = make_cfg()
         c = proxies.Checker(cfg, {})
-        c.results = {('socks', '151.247.52.23', 50101, 'user'): (
-            {'tags': {'proxy-usa'}, 'panels': {'FixErrorVPN'}, 'profiles': {'EU'}, 'password': PASSWORD},
+        c.results = {('socks', '7.7.8.23', 50101, 'user'): (
+            {'tags': {'proxy-us'}, 'panels': {'Основная'}, 'profiles': {'EU'}, 'password': PASSWORD},
             {'up': 0, 'code': proxies.TIMEOUT_ERR})}
         lines = exporter.Lines()
         c.lines(lines)
         text = lines.text()
-        self.assertIn('rwmon_proxy_up{tag="proxy-usa",server="151.247.52.23:50101"', text)
+        self.assertIn('rwmon_proxy_up{tag="proxy-us",server="7.7.8.23:50101"', text)
         self.assertNotIn(PASSWORD, text)
         self.assertNotIn('user', text.replace('rwmon', ''))
 
