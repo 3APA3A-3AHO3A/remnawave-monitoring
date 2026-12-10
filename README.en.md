@@ -114,7 +114,12 @@ The reason in the line: for a host — the verdict (blocked in Russia, broken en
 | Probe from Russia is silent | a probe has not sent results for 10 minutes: the host verdict is computed without it (without all probes — from the monitoring server only) | all chats |
 | Website down / from Russia | a page from `[[site]]` does not respond from the monitoring server or from the probes in Russia | all chats |
 | Certificate expires soon | the site has less than 14 days left | all chats |
-| Node overloaded | load above 0.9 per core or more than 90% memory used for 15 minutes (thresholds: `[alerts] node_load`, `node_memory`, `node_overload_minutes`) | all chats |
+| Node overloaded | 15-minute average load above 0.9 per core or more than 90% memory used; fires after 2 minutes (thresholds: `[alerts] node_load`, `node_memory`, `node_overload_minutes`) | all chats |
+| Xray restarting on node | Xray uptime reset twice in 30 minutes, or once while memory use was above 80% (a crash, usually OOM). A single restart without memory pressure does not alert: the panel restarts Xray on every profile edit | all chats |
+| Node running out of memory | `[node_exporter]`: available memory (MemAvailable) below `node_mem_available_min` (15%) for 2 minutes | all chats |
+| Node memory draining fast | `[node_exporter]`: at the 15-minute trend memory runs out within 30 minutes, or Xray grew by more than `xray_rss_growth_mb` (500 MB) in 15 minutes (Xray memory comes from the `rwmon-egress` cron). An early warning, before the crash | all chats |
+| OOM killer on node | `[node_exporter]`: the kernel killed a process for lack of memory | all chats |
+| TCP connection spike on node | `[node_exporter]`: more than `tcp_spike_min` (5000) TCP sockets and `tcp_spike_ratio` (2) times the previous day's peak, or conntrack more than 80% full. This is what a routing loop between nodes or an attack looks like | all chats |
 | Geo databases not updating | `[node_exporter]`: geoip.dat or geosite.dat on a node is older than 2 days (the age is written by the `rwmon-geodata` cron from [fixerror-node](https://github.com/3APA3A-3AHO3A/fixerror-node)). The core stopped updating them: the geodata block is gone from the profile or the node can't reach GitHub | all chats |
 | Exit down on node | `[node_exporter]` and the `rwmon-egress` cron on the node ([fixerror-node](https://github.com/3APA3A-3AHO3A/fixerror-node), menu 2 → 31): an exit (warp, warpcli, psiphon) has not opened the page for 3 minutes while the node itself reaches the internet directly. Or the check on the node has not run for 5 minutes | all chats |
 | WARP not via Cloudflare | the WARP exit answers, but Cloudflare trace shows `warp=off` | all chats |

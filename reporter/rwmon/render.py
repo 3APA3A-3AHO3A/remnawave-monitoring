@@ -83,6 +83,10 @@ NODE_METRICS = ('node_cpu_seconds_total|node_memory_(MemTotal|MemAvailable|SwapT
                 'node_network_(receive|transmit)_bytes_total|node_disk_(read|written)_bytes_total|'
                 # «нужна перезагрузка» (сборщик apt пакета) и возраст geo-баз (cron rwmon-geodata на ноде)
                 'node_reboot_required|rwmon_geodata_mtime_seconds|'
+                # TCP-сокеты ядра и OOM killer: ранние алерты о всплеске соединений и нехватке памяти
+                'node_sockstat_TCP_(inuse|tw|alloc)|node_netstat_Tcp_CurrEstab|node_vmstat_oom_kill|'
+                # память и запуск процесса Xray (тот же cron rwmon-egress из fixerror-node)
+                'rwmon_xray_.*|'
                 # выходы ноды: WARP, warp-cli, Psiphon (cron rwmon-egress из fixerror-node)
                 'rwmon_egress_.*')
 # Выход ноды «не работает», если cron rwmon-egress не писал результат дольше этого
@@ -307,7 +311,11 @@ def route_rules(cfg, for_check):
     return out
 
 
-def node_exporter_rules():
+def node_exporter_rules(cfg):
+    avail = 'node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes'
+    tcp_now = 'max by (panel, node_uuid) (avg_over_time(node_sockstat_TCP_inuse[5m]))'
+    tcp_peak = 'max by (panel, node_uuid) (quantile_over_time(0.95, node_sockstat_TCP_inuse[1d] offset 1h))'
+    mb = 1048576
     return [
         _rule('rwmon-node-exporter-down', 'Нода не отдаёт метрики', f'''
 (
@@ -316,6 +324,54 @@ def node_exporter_rules():
               'Prometheus 10 минут не может забрать node_exporter с ноды: диск, conntrack, выходы WARP и '
               'Psiphon по ней не видны. Обычно это файрвол ноды (порт 9100 открыт для старого IP '
               'мониторинга) или остановленный prometheus-node-exporter.', 'all', severity='warning'),
+        # ── Ранние алерты: память, Xray, TCP (инцидент с петлёй маршрутизации между нодами) ──
+        _rule('rwmon-node-memory-low', 'На ноде кончается память', f'''
+(
+  (max by (panel, node_uuid) ({avail}) < {cfg.node_mem_available_min:g}) * 100
+) {NAMES}''', '2m', 'На ноде кончается память', 'Память на ноде снова есть',
+              f'Доступной памяти (MemAvailable, кэш не в счёт) меньше {cfg.node_mem_available_min * 100:.0f}% '
+              'две минуты подряд. Дальше придёт OOM killer и, скорее всего, убьёт Xray. Частая причина — '
+              'лавина соединений (петля маршрутизации, атака): смотрите «Всплеск TCP-соединений» и '
+              'ss -s на ноде. Порог — [alerts] node_mem_available_min.', 'all', window=600, any_value=True,
+              reason='доступно {{ printf "%.0f" $values.B.Value }}% памяти'),
+        _rule('rwmon-node-memory-falling', 'Память на ноде быстро тает', f'''
+(
+  (
+    max by (panel, node_uuid) (predict_linear(node_memory_MemAvailable_bytes[15m], 1800)) < 0
+    and on (panel, node_uuid) max by (panel, node_uuid) ({avail}) < 0.5
+  ) * 0 + 1
+  or on (panel, node_uuid)
+  (max by (panel, node_uuid) (delta(rwmon_xray_rss_bytes[15m])) > {cfg.xray_rss_growth_mb:g} * {mb}) * 0 + 2
+) {NAMES}''', '3m', 'Память на ноде быстро тает', 'Память на ноде перестала таять',
+              'По тренду последних 15 минут доступная память закончится в ближайшие полчаса, или Xray за '
+              f'15 минут вырос больше чем на {cfg.xray_rss_growth_mb:g} МБ. Это раннее предупреждение: '
+              'до «кончается память» и падения Xray обычно есть время разобраться. '
+              'Порог роста Xray — [alerts] xray_rss_growth_mb.', 'all', severity='warning', window=1800,
+              reason='{{ if eq (printf "%.0f" $values.B.Value) "2" }}Xray быстро растёт в памяти'
+                     '{{ else }}при таком темпе память кончится меньше чем за 30 минут{{ end }}'),
+        _rule('rwmon-node-oom', 'OOM killer на ноде', f'''
+(
+  (max by (panel, node_uuid) (increase(node_vmstat_oom_kill[10m])) > 0) * 0 + 1
+) {NAMES}''', '0s', 'Ядро ноды убило процесс из-за нехватки памяти', 'OOM на ноде не было 10 минут',
+              'Счётчик OOM killer вырос: процессу (обычно Xray) не хватило памяти, ядро его убило. '
+              'Смотреть: dmesg -T | grep -i -A2 oom.', 'all', window=900),
+        _rule('rwmon-node-tcp-spike', 'Всплеск TCP-соединений на ноде', f'''
+(
+  (
+    {tcp_now} > {cfg.tcp_spike_min:g}
+    and on (panel, node_uuid) {tcp_now} > {cfg.tcp_spike_ratio:g} * {tcp_peak}
+  )
+  or on (panel, node_uuid)
+  (max by (panel, node_uuid) (node_nf_conntrack_entries / node_nf_conntrack_entries_limit) > 0.8) * -100
+) {NAMES}''', '3m', 'Всплеск TCP-соединений на ноде', 'TCP-соединений на ноде снова как обычно',
+              f'TCP-сокетов на ноде больше {cfg.tcp_spike_min:g} и в {cfg.tcp_spike_ratio:g} раза больше, '
+              'чем бывает в часы пик за прошлые сутки (95-й перцентиль), или таблица conntrack заполнена '
+              'больше чем на 80%. Так выглядит петля маршрутизации между нодами, атака или зависшие '
+              'соединения; следом обычно кончается память. Смотреть на ноде: ss -s и куда идут соединения — '
+              'ss -tn state established. Пороги — [alerts] tcp_spike_min, tcp_spike_ratio.',
+              'all', severity='warning', window=900, any_value=True,
+              reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if lt $values.B.Value 0.0 }}'
+                     'conntrack заполнен на {{ slice $s 1 }}%{{ else }}TCP-сокетов: {{ $s }}{{ end }}'),
         _rule('rwmon-egress-down', 'Выход не работает на ноде', f'''
 (
   (
@@ -461,14 +517,27 @@ def rules(cfg):
     (avg_over_time(rwmon_node_cpu_load5[{om}m]) > {cfg.node_load:g}) * 100
     or on (panel, node_uuid) (avg_over_time(rwmon_node_memory_used_ratio[{om}m]) > {cfg.node_memory:g}) * -100
   )
-) {NAMES}''', f'{om}m', 'Нода перегружена', 'Нагрузка на ноде снизилась',
-              f'Уже {om} минут load average выше {cfg.node_load:g} на ядро или занято больше '
+) {NAMES}''', '2m', 'Нода перегружена', 'Нагрузка на ноде снизилась',
+              f'В среднем за {om} минут load average выше {cfg.node_load:g} на ядро или занято больше '
               f'{cfg.node_memory * 100:.0f}% памяти. Пороги — [alerts] node_load, node_memory, '
-              'node_overload_minutes.', 'all',
+              'node_overload_minutes. Быстрый алерт о памяти — «На ноде кончается память».', 'all',
               severity='warning', window=max(1800, om * 120), any_value=True,
               # CPU — процент на ядро, память — тот же процент со знаком минус
               reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if lt $values.B.Value 0.0 }}'
                      'занято {{ slice $s 1 }}% памяти{{ else }}нагрузка CPU {{ $s }}% на ядро{{ end }}'),
+        _rule('rwmon-xray-restarts', 'Xray на ноде перезапускается', f'''
+(
+  (resets(rwmon_node_xray_uptime_seconds[30m]) >= 2)
+  or on (panel, node_uuid)
+  (resets(rwmon_node_xray_uptime_seconds[10m]) > 0
+     and on (panel, node_uuid) max_over_time(rwmon_node_memory_used_ratio[15m]) > {min(cfg.node_memory, 0.8):g}) * -1
+) {NAMES}''', '0s', 'Xray на ноде перезапускается', 'Xray на ноде работает без перезапусков',
+              'Время работы Xray на ноде сбросилось несколько раз за полчаса или сбросилось, когда памяти '
+              'почти не было: Xray падает (часто — OOM). Один перезапуск без нехватки памяти не алертит: '
+              'панель перезапускает Xray при каждой правке конфиг-профиля. Смотреть: docker logs --tail 100 '
+              'remnanode, dmesg | grep -i oom.', 'all', window=2400, any_value=True,
+              reason='{{ if lt $values.B.Value 0.0 }}перезапустился при нехватке памяти'
+                     '{{ else }}{{ printf "%.0f" $values.B.Value }} перезапуска за 30 минут{{ end }}'),
         *([_rule('rwmon-geodata-stale', 'Geo-базы не обновляются', f'''
 (
   (time() - min by (panel, node_uuid) (rwmon_geodata_mtime_seconds > 0)) / 86400 > {GEODATA_STALE_DAYS}
@@ -479,7 +548,7 @@ def rules(cfg):
                  'all', severity='warning', window=3600, any_value=True,
                  reason='{{ printf "%.0f" $values.B.Value }} дн. без обновления')]
           if cfg.node_exporter_port else []),
-        *(node_exporter_rules() if cfg.node_exporter_port else []),
+        *(node_exporter_rules(cfg) if cfg.node_exporter_port else []),
         *(proxy_rules() if cfg.proxies_enabled else []),
         *([_rule('rwmon-probe-down', 'Проба из РФ молчит',
                  '(max by (probe) (rwmon_ru_probe_up) == 0) * 0 + 1', '10m',
