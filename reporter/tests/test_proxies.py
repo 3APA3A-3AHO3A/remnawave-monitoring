@@ -194,8 +194,8 @@ class RulesTest(unittest.TestCase):
     def test_categories(self):
         for uid in ('rwmon-egress-down', 'rwmon-egress-not-warp', 'rwmon-proxy-down'):
             self.assertEqual(alertfmt.category(uid), 'proxies')
-        self.assertEqual(alertfmt.target({'node_name': 'fx-pl1', 'egress': 'psiphon'}, False),
-                         'fx-pl1 · выход psiphon')
+        self.assertEqual(alertfmt.target({'node_name': 'node-1', 'egress': 'psiphon'}, False),
+                         'node-1 · выход psiphon')
 
 
 if __name__ == '__main__':
