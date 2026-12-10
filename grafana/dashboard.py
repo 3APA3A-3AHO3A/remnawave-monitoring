@@ -784,6 +784,19 @@ def build(checks=None, servers=False, probes=(), scanners=False):
                                                      ('Диск: корневой раздел', disk),
                                                      ('conntrack: таблица соединений', ct)))]
         limit_90(graphs)
+        # ранние признаки лавины соединений: TCP-сокеты ядра и память самого Xray
+        graphs += [
+            timeseries('TCP-сокеты', {'h': 8, 'w': 12, 'x': 0, 'y': y + 29},
+                       [node_ts(srv('node_sockstat_TCP_inuse'), 'A')], 'none', legend='table',
+                       placement='right', fill=0,
+                       desc='Открытые TCP-сокеты на сервере ноды. Резкий рост в разы — петля маршрутизации '
+                            'между нодами, атака или зависшие соединения (алерт «Всплеск TCP-соединений»).'),
+            timeseries('Память Xray', {'h': 8, 'w': 12, 'x': 12, 'y': y + 29},
+                       [node_ts(srv('rwmon_xray_rss_bytes'), 'A')], 'bytes', legend='table',
+                       placement='right', fill=0,
+                       desc='RSS процесса Xray на ноде (cron rwmon-egress из fixerror-node). Пусто — на ноде '
+                            'старая версия cron.'),
+        ]
         legend_right(graphs)
         p.append(row('Серверы нод: процессор, память, диск', y, [servers_table] + graphs))
         y += 1

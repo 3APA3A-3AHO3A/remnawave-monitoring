@@ -1,4 +1,5 @@
 """3.5: выходы и прокси — удалённые SOCKS/HTTP из профилей, выходы нод (rwmon-egress), новые алерты."""
+import json
 import os
 import socket
 import socketserver
@@ -142,7 +143,43 @@ class RulesTest(unittest.TestCase):
     def test_overload_thresholds(self):
         r = self.uids(make_cfg(alerts={'node_load': 1.5, 'node_overload_minutes': 30}))['rwmon-node-overload']
         self.assertIn('[30m]) > 1.5', r['data'][0]['model']['expr'])
-        self.assertEqual(r['for'], '30m')
+        # окно усреднения и ожидание не складываются: алерт через ~30 минут, а не через 60
+        self.assertEqual(r['for'], '2m')
+
+    def test_early_node_alerts(self):
+        r = self.uids(make_cfg(node_exporter={'port': 9100},
+                               alerts={'node_mem_available_min': 0.2, 'xray_rss_growth_mb': 300,
+                                       'tcp_spike_min': 8000, 'tcp_spike_ratio': 3}))
+        low = r['rwmon-node-memory-low']
+        self.assertIn('node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.2', low['data'][0]['model']['expr'])
+        self.assertEqual(low['for'], '2m')
+        self.assertEqual(low['labels']['severity'], 'critical')
+        fall = r['rwmon-node-memory-falling']['data'][0]['model']['expr']
+        self.assertIn('predict_linear(node_memory_MemAvailable_bytes[15m], 1800)', fall)
+        self.assertIn('delta(rwmon_xray_rss_bytes[15m])) > 300 * 1048576', fall)
+        tcp = r['rwmon-node-tcp-spike']['data'][0]['model']['expr']
+        self.assertIn('[5m])) > 8000', tcp)
+        self.assertIn('> 3 * max by (panel, node_uuid) (quantile_over_time(0.95', tcp)
+        self.assertIn('node_nf_conntrack_entries_limit) > 0.8', tcp)
+        self.assertIn('increase(node_vmstat_oom_kill[10m])', r['rwmon-node-oom']['data'][0]['model']['expr'])
+        for uid in ('rwmon-node-memory-low', 'rwmon-node-memory-falling', 'rwmon-node-oom', 'rwmon-node-tcp-spike',
+                    'rwmon-xray-restarts'):
+            self.assertEqual(alertfmt.category(uid), 'nodes')
+            self.assertNotIn('{{print', json.dumps(r[uid], ensure_ascii=False))
+
+    def test_xray_restarts_without_node_exporter(self):
+        r = self.uids(make_cfg())
+        self.assertNotIn('rwmon-node-memory-low', r)
+        expr = r['rwmon-xray-restarts']['data'][0]['model']['expr']
+        self.assertIn('resets(rwmon_node_xray_uptime_seconds[30m]) >= 2', expr)
+        self.assertEqual(r['rwmon-xray-restarts']['for'], '0s')
+
+    def test_early_metrics_kept(self):
+        job = {j['job_name']: j for j in render.prometheus(make_cfg(node_exporter={'port': 9100}))['scrape_configs']}
+        keep = job['node']['metric_relabel_configs'][0]['regex']
+        for name in ('node_sockstat_TCP_inuse', 'node_netstat_Tcp_CurrEstab', 'node_vmstat_oom_kill',
+                     'rwmon_xray_rss_bytes', 'rwmon_xray_start_time_seconds'):
+            self.assertRegex(name, f'^(?:{keep})$')
 
     def test_egress_metrics_kept(self):
         job = {j['job_name']: j for j in render.prometheus(make_cfg(node_exporter={'port': 9100}))['scrape_configs']}

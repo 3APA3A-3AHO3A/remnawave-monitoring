@@ -154,6 +154,11 @@ class Config:
     node_load: float = 0.9          # «нода перегружена»: load5 на ядро
     node_memory: float = 0.9        # «нода перегружена»: доля занятой памяти
     node_overload_minutes: int = 15 # сколько минут держится перегрузка, прежде чем алерт
+    # ранние алерты по node_exporter ([node_exporter] port): память, Xray, TCP
+    node_mem_available_min: float = 0.15  # «кончается память»: доля доступной памяти (MemAvailable)
+    xray_rss_growth_mb: float = 500       # «память быстро тает»: рост Xray за 15 минут, МБ
+    tcp_spike_min: float = 5000           # «всплеск TCP»: не меньше стольких сокетов…
+    tcp_spike_ratio: float = 2            # …и во столько раз больше пика (p95) за прошлые сутки
     # [proxies] — удалённые SOCKS/HTTP-аутбаунды из конфиг-профилей проверяются с сервера мониторинга
     proxies_enabled: bool = True
     proxies_interval: int = 60
@@ -347,6 +352,10 @@ def parse(data, env=os.environ):
         node_load=num(al, 'node_load', 0.9, 'alerts', minimum=0.1, kind=float),
         node_memory=num(al, 'node_memory', 0.9, 'alerts', minimum=0.1, kind=float),
         node_overload_minutes=num(al, 'node_overload_minutes', 15, 'alerts', minimum=5),
+        node_mem_available_min=num(al, 'node_mem_available_min', 0.15, 'alerts', minimum=0.01, kind=float),
+        xray_rss_growth_mb=num(al, 'xray_rss_growth_mb', 500, 'alerts', minimum=50, kind=float),
+        tcp_spike_min=num(al, 'tcp_spike_min', 5000, 'alerts', minimum=100, kind=float),
+        tcp_spike_ratio=num(al, 'tcp_spike_ratio', 2, 'alerts', minimum=1.2, kind=float),
         proxies_enabled=bool(px.get('enabled', True)),
         proxies_interval=num(px, 'interval', 60, 'proxies', minimum=30),
         proxies_exclude=[str(x) for x in px.get('exclude', [])],
