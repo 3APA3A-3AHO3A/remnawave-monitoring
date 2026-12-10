@@ -381,7 +381,7 @@ def node_exporter_rules(cfg):
               'соединения; следом обычно кончается память. Смотреть на ноде: ss -s и куда идут соединения — '
               'ss -tn state established. Пороги — [alerts] tcp_spike_min, tcp_spike_ratio.',
               'all', severity='warning', window=900, any_value=True,
-              reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if lt $values.B.Value 0.0 }}'
+              reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if eq (slice $s 0 1) "-" }}'
                      'conntrack заполнен на {{ slice $s 1 }}%{{ else }}TCP-сокетов: {{ $s }}{{ end }}'),
         _rule('rwmon-egress-down', 'Выход не работает на ноде', f'''
 (
@@ -534,7 +534,7 @@ def rules(cfg):
               'node_overload_minutes. Быстрый алерт о памяти — «На ноде кончается память».', 'all',
               severity='warning', window=max(1800, om * 120), any_value=True,
               # CPU — процент на ядро, память — тот же процент со знаком минус
-              reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if lt $values.B.Value 0.0 }}'
+              reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if eq (slice $s 0 1) "-" }}'
                      'занято {{ slice $s 1 }}% памяти{{ else }}нагрузка CPU {{ $s }}% на ядро{{ end }}'),
         # Только падение при нехватке памяти: панель перезапускает Xray при каждой правке
         # конфиг-профиля, поэтому число перезапусков само по себе ничего не значит.
@@ -589,7 +589,7 @@ def rules(cfg):
               'Сертификат истекает меньше чем через 14 дней', 'Сертификат обновлён',
               'Проверьте автопродление сертификата (certbot / acme.sh).', 'all', severity='warning',
               labels={'repeat': 'daily'}, any_value=True,
-              reason='{{ if lt $values.B.Value 0.0 }}сертификат уже истёк{{ else }}осталось '
+              reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if eq (slice $s 0 1) "-" }}сертификат уже истёк{{ else }}осталось '
                      '{{ printf "%.0f" $values.B.Value }} дн.{{ end }}'),
         _rule('rwmon-checker-down', 'Не работает проверка хостов', '(up{job="xray-checker"} == 0) * 0 + 1', '5m',
               'Контейнер проверки хостов не отвечает', 'Проверка хостов снова работает',
