@@ -13,7 +13,8 @@ SERVICE_LABELS = {'alertname', 'grafana_folder', 'severity', 'scope', 'repeat'}
 # группы правил для /settings: (ключ, подпись, как узнать правило по uid)
 CATEGORIES = [
     ('nodes', 'Ноды и хосты', ('-down', '-bypass', '-direct', '-egress', 'clients-dropped',
-                               'outbound-no-response', 'node-overload', 'geodata-stale')),
+                               'outbound-no-response', 'node-overload', 'geodata-stale', 'xray-restarts',
+                               'node-memory-low', 'node-memory-falling', 'node-oom', 'node-tcp-spike')),
     ('proxies', 'Выходы и прокси', ('egress-down', 'egress-not-warp', 'proxy-down')),
     ('ru', 'Пробы из РФ', ('probe-down', 'site-down-ru')),
     ('rkn', 'Блокировки РКН', ('rkn-blocked', 'rkn-scan')),

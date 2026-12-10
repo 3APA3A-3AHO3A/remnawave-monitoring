@@ -817,7 +817,7 @@ class RenderTest(unittest.TestCase):
             self.assertEqual(prom['scrape_configs'][1]['static_configs'][1]['labels'], {'check': 'entry'})
             self.assertEqual(prom['scrape_configs'][1]['static_configs'][2]['labels'], {'check': 'warp'})
             rules = load('grafana/alerting/rules.yml')['groups'][0]['rules']
-            self.assertEqual(len({r["uid"] for r in rules}), 20)
+            self.assertEqual(len({r["uid"] for r in rules}), 21)
             self.assertIn('rwmon_panel_process_lag_ms[5m]) > 200', json.dumps(rules))
             self.assertIn('psiphon-out|WARP', json.dumps(rules))
             byuid = {r['uid']: r for r in rules}

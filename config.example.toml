@@ -95,6 +95,15 @@ panel_memory_mb = 1024
 # node_load = 0.9
 # node_memory = 0.9
 # node_overload_minutes = 15
+# Ранние алерты по node_exporter на нодах ([node_exporter] port):
+# «кончается память» — доступной памяти меньше этой доли две минуты;
+# «память быстро тает» — по тренду кончится за полчаса или Xray вырос за 15 минут на N МБ
+#   (память Xray отдаёт cron rwmon-egress из fixerror-node);
+# «всплеск TCP» — сокетов больше tcp_spike_min и в tcp_spike_ratio раза больше пика прошлых суток
+# node_mem_available_min = 0.15
+# xray_rss_growth_mb = 500
+# tcp_spike_min = 5000
+# tcp_spike_ratio = 2
 
 [geocheck]
 bad_countries = ["RU", "BY"]   # подсвечивать, если сервис видит ноду в этих странах
