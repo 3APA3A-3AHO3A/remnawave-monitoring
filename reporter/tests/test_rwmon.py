@@ -157,7 +157,7 @@ class LinksTest(unittest.TestCase):
         raw = [
             {'finalRemark': 'PL 1', 'metadata': {'remark': 'PL 1', 'tags': ['BALANCER', 'MONITORING']}},
             {'finalRemark': 'Relay 1', 'metadata': {'remark': 'Relay 1', 'tags': ['RELAY']}},
-            {'finalRemark': 'Sweden 1', 'metadata': {'remark': 'Sweden 1', 'tags': ['MONITORING']}},
+            {'finalRemark': 'Relay 9', 'metadata': {'remark': 'Relay 9', 'tags': ['MONITORING']}},
             {'finalRemark': 'Old', 'metadata': {'remark': 'Old', 'tags': ['MONITORING'], 'isDisabled': True}},
             {'finalRemark': 'Relay 2 ост: 5 ГБ', 'metadata': {'remark': 'Relay 2 ост: {{TRAFFIC_LEFT}}',
                                                              'tags': ['MONITORING']}},
@@ -167,7 +167,7 @@ class LinksTest(unittest.TestCase):
         pairs, missing = links.select_hosts(raw, sub, 'MONITORING')
         self.assertEqual([(links.server_of(ob), name) for ob, name in pairs],
                          [(('1.1.1.1', 443), 'PL 1'), (('3.3.3.3', 443), 'Relay 2 ост: {{TRAFFIC_LEFT}}')])
-        self.assertEqual(missing, ['Sweden 1'])                # скрыт или исключён из JSON
+        self.assertEqual(missing, ['Relay 9'])                # скрыт или исключён из JSON
 
     def test_combine(self):
         cfg = make_cfg()
@@ -297,7 +297,7 @@ class LinksTest(unittest.TestCase):
         main, res = cfg.panels
         main.host_exit = {'Relay 3': 'Edge 1'}
         by_panel = {'main': {'1.1.1.1': 'Node RU 1 · Основная', '7.7.7.7': 'Edge 1 · Основная'},
-                    'reserve': {'9.9.9.9': 'Sweden 1 · Резерв'}}
+                    'reserve': {'9.9.9.9': 'Node EU 1 · Резерв'}}
         h = lambda panel, host, addr, name=None: {'panel': panel, 'panel_title': panel, 'host': host,
                                                   'name': name or host, 'lite': False, 'address': addr,
                                                   'checks': ['warp', 'psiphon']}

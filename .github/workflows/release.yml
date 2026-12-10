@@ -6,15 +6,16 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-  packages: write     # образ проверки для проб из РФ — ghcr.io
+# права — каждой задаче только свои
+permissions: {}
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write     # создать релиз
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Текст из CHANGELOG
         run: |
@@ -45,8 +46,11 @@ jobs:
   # готовый, а не собирает Go у себя. На сервере мониторинга образ по-прежнему собирается сам.
   checker-image:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write     # образ проверки для проб из РФ — ghcr.io
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Собрать и опубликовать ghcr.io/…/rwmon-xray-checker
         env:
           GH_TOKEN: ${{ github.token }}
