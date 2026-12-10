@@ -46,6 +46,10 @@ def _write(path, data, mode=0o644, owner=None):
 
 # ── Prometheus ───────────────────────────────────────────────
 
+# имя в сертификате пробы (subjectAltName, см. probe/install.sh)
+PROBE_TLS_NAME = 'rwmon-probe'
+
+
 def probe_jobs(cfg):
     """Сайты из РФ (blackbox exporter на пробах): Prometheus просит пробу открыть каждый сайт
     из списка, который пишет reporter (/links/probe-http.json). Хосты проба проверяет сама
@@ -57,7 +61,11 @@ def probe_jobs(cfg):
             job = {
                 'job_name': f'probe-{p.name}-{kind}', 'metrics_path': '/probe', 'params': {'module': [module]},
                 'scheme': scheme, 'scrape_interval': '60s', 'scrape_timeout': '20s',
-                'tls_config': {'insecure_skip_verify': True},     # у пробы самоподписанный сертификат
+                # у пробы самоподписанный сертификат: с ca из install.sh Prometheus сверяет его
+                # и пароль пробы не уйдёт подставному серверу; без ca — по-старому, без проверки
+                'tls_config': ({'ca_file': f'/etc/rwmon/prometheus/probe-{p.name}.crt',
+                                'server_name': PROBE_TLS_NAME} if p.ca
+                               else {'insecure_skip_verify': True}),
                 'file_sd_configs': [{'files': [f'/links/{file}'], 'refresh_interval': '1m'}],
                 'relabel_configs': [
                     {'source_labels': ['__address__'], 'target_label': '__param_target'},
@@ -724,6 +732,9 @@ def render(cfg):
     # пароли проб: читает только Prometheus (он работает как nobody, uid 65534)
     _write('prometheus/prometheus.yml', prometheus(cfg), mode=0o600 if cfg.probes else 0o644,
            owner=65534 if cfg.probes else None)
+    for p in cfg.probes:                 # сертификаты проб — для проверки в tls_config (ca_file)
+        if p.ca:
+            _write(f'prometheus/probe-{p.name}.crt', p.ca_pem)
     _write('grafana/datasources/prometheus.yml', {'apiVersion': 1, 'datasources': [{
         'name': 'Prometheus', 'uid': DS, 'type': 'prometheus', 'access': 'proxy',
         'url': f'http://127.0.0.1:{cfg.prometheus_port}', 'isDefault': True, 'editable': False,

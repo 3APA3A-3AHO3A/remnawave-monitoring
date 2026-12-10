@@ -471,7 +471,7 @@ cd /opt/rwmon-probe/probe
 sudo ./install.sh <monitoring server IP>
 ```
 
-The script creates the probe's certificate and password, remembers the monitoring server's certificate key (the probe talks only to it), reserves the check ports (41000–41999), downloads the checker image (or builds it on the spot), starts the containers and opens port 9115 only for the monitoring IP. At the end it prints a `[[probe]]` block — paste it into the monitoring's `config.toml` and run `./apply.sh`. The certificate key the probe sees must match the "certificate" line of `rwmon check`.
+The script creates the probe's certificate and password, remembers the monitoring server's certificate key (the probe talks only to it), reserves the check ports (41000–41999), downloads the checker image (or builds it on the spot), starts the containers and opens port 9115 only for the monitoring IP. At the end it prints a `[[probe]]` block — paste it into the monitoring's `config.toml` and run `./apply.sh`. The certificate key the probe sees must match the "certificate" line of `rwmon check`. The `ca` line in the block is the probe's own certificate: Prometheus on the monitoring server uses it to make sure it talks to this very probe, so the probe password never goes to an impostor. Without `ca` (probes before 3.7.0) the probe is scraped without verification, and `rwmon check` says so.
 
 How it works: once a minute the probe's agent takes the host list from the monitoring and sends its check results (HTTPS, the probe's password). The monitoring's Prometheus calls the probe only for websites (blackbox exporter).
 

@@ -163,8 +163,22 @@ def check(cfg):
                     raise RuntimeError(f'молчит уже {age / 60:.0f} мин')
                 return f'проверяет хостов: {hosts.get(name, 0):.0f}, результаты {age:.0f} с назад'
             return fn
+        def probe_sites(pr):
+            def fn():
+                states = prom.targets(f'probe-{pr.name}-http')
+                if not states:
+                    raise RuntimeError('Prometheus ещё не опрашивал пробу — подождите минуту')
+                down = [e for _, h, e in states if h == 'down']
+                if down:
+                    raise RuntimeError(f'не отвечает: {down[0][:150]}')
+                if not pr.ca:
+                    return ('отвечает, но сертификат пробы не проверяется — добавьте в [[probe]] строку ca '
+                            'из вывода ./install.sh пробы')
+                return 'отвечает, сертификат пробы проверен'
+            return fn
         for pr in cfg.probes:
             step(f'проба «{pr.name}»', probe_state(pr.name))
+            step(f'проба «{pr.name}», сайты из РФ', probe_sites(pr))
 
     def reporter_metrics():
         states = prom.targets('reporter')

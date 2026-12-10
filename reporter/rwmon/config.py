@@ -1,5 +1,6 @@
 """Настройки: config.toml (панели, Telegram, проверки) + немного переменных окружения
 от docker compose (порты, пути)."""
+import base64
 import ipaddress
 import os
 import re
@@ -123,6 +124,15 @@ class Probe:
     url: str                   # https://IP:9115
     user: str = ''
     password: str = ''
+    ca: str = ''               # сертификат пробы (base64 DER из install.sh): Prometheus проверяет, что это она
+
+    @property
+    def ca_pem(self):
+        """Сертификат пробы в PEM для tls_config Prometheus; '' — не задан."""
+        if not self.ca:
+            return ''
+        body = '\n'.join(self.ca[i:i + 64] for i in range(0, len(self.ca), 64))
+        return f'-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n'
 
     @property
     def host(self):
@@ -478,8 +488,18 @@ def _probes(items):
             raise ConfigError(f'config.toml: [[probe]] «{name}» встречается дважды')
         if not re.fullmatch(r'https?://[^/]+', url):
             raise ConfigError(f'config.toml: [[probe]] {name}: url вида "https://IP:9115"')
+        ca = re.sub(r'\s+', '', str(s.get('ca', '')))
+        if ca:
+            try:
+                der = base64.b64decode(ca, validate=True)
+            except ValueError:
+                der = b''
+            if not der.startswith(b'\x30'):
+                raise ConfigError(f'config.toml: [[probe]] {name}: ca — строка из вывода install.sh пробы '
+                                  '(сертификат в base64)')
         names.add(name)
-        out.append(Probe(name=name, url=url, user=str(s.get('user', '')), password=str(s.get('password', ''))))
+        out.append(Probe(name=name, url=url, user=str(s.get('user', '')), password=str(s.get('password', '')),
+                         ca=ca))
     return out
 
 
