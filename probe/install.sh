@@ -20,10 +20,17 @@ command -v openssl >/dev/null || { echo "Нужен openssl: sudo apt install -y
 
 mkdir -p secret
 chmod 700 secret
-if [ ! -f secret/tls.key ]; then
+# сертификат с именем rwmon-probe (subjectAltName): по нему и по строке ca в [[probe]]
+# Prometheus мониторинга проверяет, что подключился именно к этой пробе.
+# Старый сертификат без этого имени (пробы до 3.7.0) заменяется.
+NEW_CERT=0
+if [ ! -f secret/tls.key ] || ! openssl x509 -in secret/tls.crt -noout -text 2>/dev/null | grep -q 'DNS:rwmon-probe'; then
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=rwmon-probe" \
+    -addext "subjectAltName=DNS:rwmon-probe" \
     -keyout secret/tls.key -out secret/tls.crt 2>/dev/null
+  NEW_CERT=1
 fi
+CA="$(openssl x509 -in secret/tls.crt -outform der | openssl base64 -A)"
 if [ ! -f secret/password ]; then
   openssl rand -hex 24 > secret/password
 fi
@@ -91,6 +98,8 @@ else
   docker compose build checker
 fi
 docker compose up -d --remove-orphans
+# новый сертификат blackbox подхватывает только при запуске
+[ "$NEW_CERT" = 1 ] && docker compose restart blackbox >/dev/null && echo "сертификат пробы обновлён"
 docker image prune -f --filter label=rwmon >/dev/null 2>&1 || true
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
@@ -104,13 +113,15 @@ IP="$(curl -4 -s --max-time 5 https://icanhazip.com || hostname -I | cut -d' ' -
 cat <<TOML
 
 Готово. Ключ сертификата мониторинга: $PIN
-Если пробы ещё нет в config.toml мониторинга — добавьте блок и выполните там ./apply.sh:
+Блок для config.toml мониторинга. Пробы ещё нет — добавьте блок целиком; проба уже есть —
+замените в её блоке строку ca (или добавьте). Затем выполните там ./apply.sh:
 
 [[probe]]
 name = "ru-$(hostname -s | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9-' | cut -c1-20)"
 url = "https://$IP:$PORT"
 user = "rwmon"
 password = "$PASS"
+ca = "$CA"
 
 Журнал связи с мониторингом: docker compose logs -f agent
 TOML

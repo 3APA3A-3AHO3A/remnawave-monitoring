@@ -13,7 +13,7 @@ import urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from test_rwmon import make_cfg, vless                     # noqa: E402
 
-from rwmon import daily, exporter, feed, links, render     # noqa: E402
+from rwmon import config, daily, exporter, feed, links, render     # noqa: E402
 
 PROBES = [{'name': 'ru-1', 'url': 'https://7.7.7.1:9115', 'user': 'rwmon', 'password': 'p1'},
           {'name': 'ru-2', 'url': 'https://7.7.7.2:9115', 'user': 'rwmon', 'password': 'p2'}]
@@ -269,6 +269,34 @@ class RuTest(unittest.TestCase):
         self.assertIn("PROXY_CHECK_METHOD='status'", render.checker_env(cfg, 'entry', 2121, 30000, cfg.url_xray))
         self.assertEqual(daily.check_names(cfg)['entry'], 'Через вход')
         self.assertNotIn('rwmon-probe-down', {r['uid'] for r in render.rules(make_cfg())['groups'][0]['rules']})
+
+
+    def test_probe_cert(self):
+        """С ca из install.sh Prometheus проверяет сертификат пробы, без ca — как раньше."""
+        der = b'\x30\x82' + bytes(range(200))
+        ca = base64.b64encode(der).decode()
+        cfg = make_cfg(probe=[{**PROBES[0], 'ca': ca[:50] + '\n ' + ca[50:]}, PROBES[1]])
+        p1, p2 = cfg.probes
+        self.assertEqual(p1.ca, ca)                               # пробелы и переносы убраны
+        self.assertTrue(p1.ca_pem.startswith('-----BEGIN CERTIFICATE-----\n'))
+        self.assertEqual(base64.b64decode(''.join(p1.ca_pem.splitlines()[1:-1])), der)
+        tls = {j['job_name']: j['tls_config'] for j in render.probe_jobs(cfg)}
+        self.assertEqual(tls['probe-ru-1-http'], {'ca_file': '/etc/rwmon/prometheus/probe-ru-1.crt',
+                                                  'server_name': 'rwmon-probe'})
+        self.assertEqual(tls['probe-ru-2-http'], {'insecure_skip_verify': True})
+        with tempfile.TemporaryDirectory() as d:
+            old = render.OUT, render.SRC
+            render.OUT, render.SRC = d, os.path.join(os.path.dirname(__file__), '..', '..')
+            try:
+                render.render(cfg)
+            finally:
+                render.OUT, render.SRC = old
+            with open(os.path.join(d, 'prometheus', 'probe-ru-1.crt')) as f:
+                self.assertEqual(f.read(), p1.ca_pem)
+            self.assertFalse(os.path.exists(os.path.join(d, 'prometheus', 'probe-ru-2.crt')))
+        for bad in ('не base64', base64.b64encode(b'text').decode()):
+            with self.assertRaises(config.ConfigError, msg=bad):
+                make_cfg(probe=[{**PROBES[0], 'ca': bad}])
 
 
 if __name__ == '__main__':
