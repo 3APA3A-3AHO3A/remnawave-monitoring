@@ -12,7 +12,7 @@ x-logging: &logging
 
 services:
   blackbox:
-    image: prom/blackbox-exporter:v0.29.1
+    image: prom/blackbox-exporter:v0.30.0
     container_name: rwmon-probe
     network_mode: host
     restart: unless-stopped
@@ -28,7 +28,7 @@ services:
     logging: *logging
 
   agent:
-    image: alpine:3.24
+    image: alpine:3.25
     container_name: rwmon-probe-agent
     network_mode: host
     restart: unless-stopped
