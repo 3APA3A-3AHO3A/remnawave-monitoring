@@ -52,7 +52,7 @@ RUN go get github.com/xtls/xray-core@${XRAY_CORE} github.com/xtls/libxray@${LIBX
     go mod tidy && go mod download
 RUN go build -ldflags="-s -w -X main.version=${XC_VERSION}-rwmon" -o /usr/bin/xray-checker .
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata && \
     adduser -D -u 1000 appuser && \
     mkdir -p /app/geo && chown -R appuser:appuser /app
