@@ -311,6 +311,17 @@ def route_rules(cfg, for_check):
     return out
 
 
+def xray_memory_pressure(cfg):
+    """Нехватка памяти на ноде за последние 15 минут: по node_exporter — OOM killer или доступной
+    памяти меньше node_mem_available_min; без node_exporter — занятая память по API панели."""
+    if cfg.node_exporter_port:
+        return ('max by (panel, node_uuid) (increase(node_vmstat_oom_kill[15m])) > 0\n'
+                '    or on (panel, node_uuid) max by (panel, node_uuid) (min_over_time(('
+                'node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)[15m:1m])) '
+                f'< {cfg.node_mem_available_min:g}')
+    return f'max_over_time(rwmon_node_memory_used_ratio[15m]) > {cfg.node_memory:g}'
+
+
 def node_exporter_rules(cfg):
     avail = 'node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes'
     tcp_now = 'max by (panel, node_uuid) (avg_over_time(node_sockstat_TCP_inuse[5m]))'
@@ -525,19 +536,22 @@ def rules(cfg):
               # CPU — процент на ядро, память — тот же процент со знаком минус
               reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if lt $values.B.Value 0.0 }}'
                      'занято {{ slice $s 1 }}% памяти{{ else }}нагрузка CPU {{ $s }}% на ядро{{ end }}'),
-        _rule('rwmon-xray-restarts', 'Xray на ноде перезапускается', f'''
+        # Только падение при нехватке памяти: панель перезапускает Xray при каждой правке
+        # конфиг-профиля, поэтому число перезапусков само по себе ничего не значит.
+        _rule('rwmon-xray-restarts', 'Xray на ноде упал из-за нехватки памяти', f'''
 (
-  (resets(rwmon_node_xray_uptime_seconds[30m]) >= 2)
-  or on (panel, node_uuid)
-  (resets(rwmon_node_xray_uptime_seconds[10m]) > 0
-     and on (panel, node_uuid) max_over_time(rwmon_node_memory_used_ratio[15m]) > {min(cfg.node_memory, 0.8):g}) * -1
-) {NAMES}''', '0s', 'Xray на ноде перезапускается', 'Xray на ноде работает без перезапусков',
-              'Время работы Xray на ноде сбросилось несколько раз за полчаса или сбросилось, когда памяти '
-              'почти не было: Xray падает (часто — OOM). Один перезапуск без нехватки памяти не алертит: '
-              'панель перезапускает Xray при каждой правке конфиг-профиля. Смотреть: docker logs --tail 100 '
-              'remnanode, dmesg | grep -i oom.', 'all', window=2400, any_value=True,
-              reason='{{ if lt $values.B.Value 0.0 }}перезапустился при нехватке памяти'
-                     '{{ else }}{{ printf "%.0f" $values.B.Value }} перезапуска за 30 минут{{ end }}'),
+  (
+    (resets(rwmon_node_xray_uptime_seconds[10m]) > 0)
+    and on (panel, node_uuid)
+    (
+      {xray_memory_pressure(cfg)}
+    )
+  ) * 0 + 1
+) {NAMES}''', '0s', 'Xray на ноде упал из-за нехватки памяти', 'Xray на ноде работает без падений',
+              'Xray на ноде перезапустился, а перед этим на ноде кончалась память (или сработал OOM killer): '
+              'скорее всего, он упал, а не перезапущен панелью. Обычные перезапуски после правки '
+              'конфиг-профиля этот алерт не вызывают. Смотреть: docker logs --tail 100 remnanode, '
+              'dmesg -T | grep -i oom.', 'all', window=1200),
         *([_rule('rwmon-geodata-stale', 'Geo-базы не обновляются', f'''
 (
   (time() - min by (panel, node_uuid) (rwmon_geodata_mtime_seconds > 0)) / 86400 > {GEODATA_STALE_DAYS}
