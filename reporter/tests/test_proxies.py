@@ -171,7 +171,11 @@ class RulesTest(unittest.TestCase):
         r = self.uids(make_cfg())
         self.assertNotIn('rwmon-node-memory-low', r)
         expr = r['rwmon-xray-restarts']['data'][0]['model']['expr']
-        self.assertIn('resets(rwmon_node_xray_uptime_seconds[30m]) >= 2', expr)
+        self.assertNotIn('[30m]) >= 2', expr)          # плановые перезапуски панелью не алертят
+        self.assertIn('rwmon_node_memory_used_ratio[15m]) > 0.9', expr)
+        ne = self.uids(make_cfg(node_exporter={'port': 9100}))['rwmon-xray-restarts']['data'][0]['model']['expr']
+        self.assertIn('increase(node_vmstat_oom_kill[15m])', ne)
+        self.assertIn('[15m:1m])) < 0.15', ne)
         self.assertEqual(r['rwmon-xray-restarts']['for'], '0s')
 
     def test_early_metrics_kept(self):

@@ -115,7 +115,7 @@ The reason in the line: for a host — the verdict (blocked in Russia, broken en
 | Website down / from Russia | a page from `[[site]]` does not respond from the monitoring server or from the probes in Russia | all chats |
 | Certificate expires soon | the site has less than 14 days left | all chats |
 | Node overloaded | 15-minute average load above 0.9 per core or more than 90% memory used; fires after 2 minutes (thresholds: `[alerts] node_load`, `node_memory`, `node_overload_minutes`) | all chats |
-| Xray restarting on node | Xray uptime reset twice in 30 minutes, or once while memory use was above 80% (a crash, usually OOM). A single restart without memory pressure does not alert: the panel restarts Xray on every profile edit | all chats |
+| Xray crashed on node (out of memory) | Xray restarted after the OOM killer fired or available memory dropped below `node_mem_available_min` in the previous 15 minutes (without node_exporter — memory used above `node_memory` per the panel API). Planned restarts after profile edits never alert, however many | all chats |
 | Node running out of memory | `[node_exporter]`: available memory (MemAvailable) below `node_mem_available_min` (15%) for 2 minutes | all chats |
 | Node memory draining fast | `[node_exporter]`: at the 15-minute trend memory runs out within 30 minutes, or Xray grew by more than `xray_rss_growth_mb` (500 MB) in 15 minutes (Xray memory comes from the `rwmon-egress` cron). An early warning, before the crash | all chats |
 | OOM killer on node | `[node_exporter]`: the kernel killed a process for lack of memory | all chats |
