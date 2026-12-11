@@ -157,10 +157,25 @@ def _uuid(x):
     return str(x.get('uuid') or x.get('nodeUuid') or '') if isinstance(x, dict) else str(x or '')
 
 
+def accepts_proxy_protocol(ib):
+    """Inbound ждёт заголовок PROXY protocol (acceptProxyProtocol): к нему ходит только
+    прокладка, прямое подключение без заголовка он сбрасывает."""
+    raw = ib.get('rawInbound') if isinstance(ib, dict) else None
+    ss = raw.get('streamSettings') if isinstance(raw, dict) else None
+    if not isinstance(ss, dict):
+        return False
+    for key, part in ss.items():
+        if (key == 'sockopt' or key.endswith('Settings')) and isinstance(part, dict) \
+                and part.get('acceptProxyProtocol') is True:
+            return True
+    return False
+
+
 def node_targets(rw, names, state):
     """Куда хосты ведут на самом деле: {название: (IP ноды, порт inbound)}. Только хосты
     с одной нодой и inbound с TLS/Reality: inbound без шифрования стоит за обратным
-    прокси (nginx/CDN), напрямую к нему не подключиться."""
+    прокси (nginx/CDN), напрямую к нему не подключиться. Inbound с PROXY protocol
+    тоже пропускаются: он принимает только прокладку, такие хосты проверяются через вход."""
     try:
         hosts, nodes, profiles = rw.hosts(), rw.nodes() or [], rw.config_profiles()
     except Exception as e:
@@ -181,7 +196,7 @@ def node_targets(rw, names, state):
             continue
         ids = [_uuid(n) for n in (h.get('nodes') or [])]
         ib = inbounds.get(str((h.get('inbound') or {}).get('configProfileInboundUuid') or ''))
-        if len(ids) != 1 or not ib or (ib.get('security') or 'none') == 'none':
+        if len(ids) != 1 or not ib or (ib.get('security') or 'none') == 'none' or accepts_proxy_protocol(ib):
             continue
         ip, port = ips.get(ids[0]), ib.get('port')
         if ip and port:
