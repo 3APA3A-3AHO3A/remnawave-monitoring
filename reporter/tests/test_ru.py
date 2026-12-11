@@ -37,6 +37,7 @@ class Rw:
             {'remark': 'Relay 3', 'nodes': ['n-edge1'], 'inbound': {'configProfileInboundUuid': 'ib-hy'}},
             {'remark': 'Relay 1', 'nodes': ['n-edge1'], 'inbound': {'configProfileInboundUuid': 'ib-xhttp'}},
             {'remark': 'PL', 'nodes': [{'uuid': 'n-pl'}], 'inbound': {'configProfileInboundUuid': 'ib-vless'}},
+            {'remark': 'Relay 4', 'nodes': ['n-edge1'], 'inbound': {'configProfileInboundUuid': 'ib-pp'}},
         ]
 
     def nodes(self):
@@ -46,7 +47,9 @@ class Rw:
         return [{'uuid': 'p', 'name': 'CDN', 'inbounds': [
             {'uuid': 'ib-hy', 'port': 443, 'security': 'tls'},
             {'uuid': 'ib-xhttp', 'port': 4443, 'security': 'none'},
-            {'uuid': 'ib-vless', 'port': 443, 'security': 'reality'}]}]
+            {'uuid': 'ib-vless', 'port': 443, 'security': 'reality'},
+            {'uuid': 'ib-pp', 'port': 8443, 'security': 'tls', 'rawInbound': {
+                'streamSettings': {'network': 'ws', 'wsSettings': {'acceptProxyProtocol': True}}}}]}]
 
 
 class RuTest(unittest.TestCase):
@@ -59,9 +62,18 @@ class RuTest(unittest.TestCase):
         self.assertEqual(make_cfg(checks={'ru_port': 9200}).ru_port, 9200)
 
     def test_node_targets(self):
-        t = links.node_targets(Rw(), {'Relay 3', 'Relay 1', 'PL'}, {})
-        # Relay 1 — inbound без шифрования (за nginx/CDN), напрямую не подключиться
+        t = links.node_targets(Rw(), {'Relay 3', 'Relay 1', 'PL', 'Relay 4'}, {})
+        # Relay 1 — inbound без шифрования (за nginx/CDN), напрямую не подключиться;
+        # Relay 4 — inbound с PROXY protocol, принимает только прокладку
         self.assertEqual(t, {'Relay 3': ('5.5.5.5', 443), 'PL': ('1.1.1.1', 443)})
+
+    def test_accepts_proxy_protocol(self):
+        pp = links.accepts_proxy_protocol
+        self.assertTrue(pp({'rawInbound': {'streamSettings': {'sockopt': {'acceptProxyProtocol': True}}}}))
+        self.assertTrue(pp({'rawInbound': {'streamSettings': {'rawSettings': {'acceptProxyProtocol': True}}}}))
+        self.assertFalse(pp({'rawInbound': {'streamSettings': {'wsSettings': {'acceptProxyProtocol': False}}}}))
+        self.assertFalse(pp({'rawInbound': None}))
+        self.assertFalse(pp({}))
 
     def test_node_targets_no_right(self):
         class NoRight(Rw):
