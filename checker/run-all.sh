@@ -37,7 +37,13 @@ for f in "$@"; do
   ( cd "$work" || exit 1
     set -a; . "$f"; set +a
     # построчно силами sh: awk копит ввод блоками, и строки появлялись бы с задержкой
-    /usr/bin/xray-checker 2>&1 | while IFS= read -r line; do echo "[$id] $line"; done ) &
+    # rwmon-empty — заглушка пустого списка (адрес 127.0.0.1:9, см. reporter/rwmon/links.py):
+    # она падает на каждой проверке по определению. В метрики и алерты она не попадает, а в
+    # журнале её ошибки выглядели как сбой (например, «Через вход», когда таких хостов нет).
+    /usr/bin/xray-checker 2>&1 | while IFS= read -r line; do
+      case "$line" in *"rwmon-empty |"*) continue ;; esac
+      echo "[$id] $line"
+    done ) &
   pids="$pids $!"
   echo "[$id] запущена проверка (порт метрик $(sed -n "s/^METRICS_PORT='\(.*\)'$/\1/p" "$f"))"
 done
