@@ -134,7 +134,7 @@ A node disconnecting from the panel is not tracked here: Remnawave sends a webho
 
 With a `[bot]` block, alerts are sent by a dedicated monitoring bot and every message gets buttons:
 
-- **🔕 1 h / 6 h / 24 h** and **Mute forever** — silence the hosts in this message. The message is updated in every chat: "Muted until 05:20 — Alex" plus a "Restore notifications" button. Muting is shared across chats: when one admin mutes, everyone sees it. Failures of other hosts under the same rule still arrive. When a message lists several addresses, **Mute one address…** silences only the chosen one forever, the rest keep arriving (restore via /status);
+- **🔕 1 h / 6 h / 24 h** and **Mute forever** — silence the hosts in this message. The message is updated in every chat: "Muted until 05:20 — Alex" plus a "Restore notifications" button. Muting is shared across chats: when one admin mutes, everyone sees it. Failures of other hosts under the same rule still arrive. When a message lists several addresses, **🔕 <address>** buttons each silence only their own address forever, the rest keep arriving (restore via /status);
 - **Details** — in the same message: the rule, when it started, how long it lasts, the reason, the address, how long the check failed over the last 24 h; for RU blocks — which providers block it, at which layer (DNS, TCP, TLS) and since when; for a site unreachable from RU — where the request stops on each probe. Facts only, no advice (the rule description stays in Grafana). "Back" restores the alert;
 - **Open in Grafana** — if Grafana is reachable by domain (`GRAFANA_DOMAIN`).
 

@@ -158,13 +158,12 @@ class BotTest(unittest.TestCase):
         b.on_alert(payload(alert('Canada'), alert('Relay 4')))
         gid = next(iter(b.state['msgs']))
         body, rows = b.render_alert(gid)
-        self.assertIn(f'mp:{gid}', str(rows))                   # в сообщении два адреса — есть выбор
-        q = {'id': 'q', 'data': f'mp:{gid}', 'from': {'id': 1, 'first_name': 'Alex'},
+        btns = {x['text']: x['data'] for r in rows for x in r if 'data' in x}
+        self.assertEqual(btns['🔕 Canada'], f'mo:{gid}:0')    # в сообщении два адреса — по кнопке на каждый
+        self.assertEqual(btns['🔕 Relay 4'], f'mo:{gid}:1')
+        self.assertTrue(all(len(d.encode()) <= 64 for d in btns.values()))
+        q = {'id': 'q', 'data': f'mo:{gid}:0', 'from': {'id': 1, 'first_name': 'Alex'},
              'message': {'chat': {'id': -100}, 'message_id': 1, 'rich_message': {}}}
-        b.on_callback(q)
-        self.assertIn('Какой адрес отключить', str(b.fake.edits[-1]))
-        self.assertIn(f'mo:{gid}:1', str(b.fake.edits[-1]))
-        q['data'] = f'mo:{gid}:0'
         self.assertEqual(b.on_callback(q), 'Отключено навсегда: Canada · Основная')
         self.assertEqual([m['text'] for m in b.state['mutes']], ['Canada · Основная'])
         self.assertNotIn('mute', b.state['msgs'][gid])          # сообщение целиком не заглушено
@@ -176,7 +175,7 @@ class BotTest(unittest.TestCase):
         self.assertEqual(len(b.fake.sent), sent + 2)
         one = self.make()
         one.on_alert(payload(alert()))
-        self.assertNotIn('mp:', str(one.render_alert(next(iter(one.state['msgs'])))[1]))
+        self.assertNotIn('mo:', str(one.render_alert(next(iter(one.state['msgs'])))[1]))
 
     def test_mute_ignores_changing_block_kind(self):
         b = self.make()
