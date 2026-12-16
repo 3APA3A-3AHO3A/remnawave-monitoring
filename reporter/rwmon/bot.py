@@ -17,7 +17,7 @@ import urllib.request
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from . import alertfmt as F
+from . import alertfmt as F, details
 from .clients import USER_AGENT, ApiError, Prometheus, _open
 from .util import esc, log, read_json, write_json
 
@@ -329,7 +329,8 @@ class Bot:
 
     # ── подробнее ──
     def details(self, gid):
-        msg = self.state['msgs'].get(gid)
+        with self.lock:
+            msg = json.loads(json.dumps(self.state['msgs'].get(gid)))   # копия: дальше без замка
         if not msg:
             return F.details_body([])
         now = datetime.now(timezone.utc)
@@ -344,8 +345,11 @@ class Bot:
                     ('Панель', esc(lb.get('panel_title', ''))),
                     ('Адрес', esc(lb.get('address') or lb.get('ip') or lb.get('target') or ''))]
             rows += self._history(lb)
-            if ann.get('description'):
-                rows.append(('Что делать', esc(ann['description'])))
+            # только факты: пояснение правила (description) — в Grafana, в карточке правила
+            facts = details.rows(self.cfg, self.rule_uid.get(lb.get('alertname', ''), ''), lb)
+            if any(k == 'Адрес' for k, _ in facts):
+                rows = [r for r in rows if r[0] != 'Адрес']
+            rows += facts
             items.append((F.target(lb, self.cfg.multi), rows))
         if len(msg['firing']) > 5:
             items.append((f'и ещё {len(msg["firing"]) - 5}', []))
@@ -477,17 +481,18 @@ class Bot:
         mode = 'rich' if m.get('rich_message') else 'plain'
         if not self.is_admin(user):
             return 'Кнопки — только для админов мониторинга'
+        kind, _, rest = data.partition(':')
+        if kind == 'd':
+            # не под замком: факты с проб собираются до ~20 с, алерты Grafana не должны ждать
+            self.api.edit(chat, mid, mode, self.details(rest), [[F.cb('← Назад', f'b:{rest}')]])
+            return ''
         with self.lock:
-            kind, _, rest = data.partition(':')
             if kind == 'm':
                 gid, _, minutes = rest.partition(':')
                 return self.mute(gid, int(minutes or 0), self.who(user))
             if kind == 'u':
                 self.unmute(gid=rest)
                 return 'Уведомления возвращены'
-            if kind == 'd':
-                self.api.edit(chat, mid, mode, self.details(rest), [[F.cb('← Назад', f'b:{rest}')]])
-                return ''
             if kind == 'b':
                 if rest in self.state['msgs']:
                     self.api.edit(chat, mid, mode, *self.render_alert(rest))
