@@ -298,8 +298,11 @@ def step(cfg, clients, data, probe_fn=None):
     current = {t['target'] for t in tgts}
     with _lock:
         hot = set(URGENT)
+    # Пропавший из проверок домен (убрали [[site]] или хост) — сразу: иначе его старый блок
+    # горел бы в алертах ещё сутки. Ноду — через сутки: список нод бывает пуст, пока панель недоступна.
     for k in [k for k, v in items.items() if time.time() - v.get('ts', 0) > KEEP
-              or (k not in current and k not in hot and time.time() - v.get('ts', 0) > 86400)]:
+              or (k not in current and k not in hot
+                  and (v.get('kind') == 'domain' or time.time() - v.get('ts', 0) > 86400))]:
         items.pop(k)
     names = {t['target']: t for t in tgts}
     t = urgent_pick(items)
