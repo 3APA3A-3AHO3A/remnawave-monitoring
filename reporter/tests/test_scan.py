@@ -96,13 +96,15 @@ def test_step_rotates_oldest_first_and_backs_off(tmp_path, monkeypatch):
 def test_step_drops_gone_targets_and_bad_token(tmp_path, monkeypatch):
     c = cfg(tmp_path)
     data = {'items': {'old': {'ts': time.time() - 2 * 86400, 'name': 'old'},
-                      'fresh': {'ts': time.time(), 'name': 'fresh'}}}
+                      'fresh': {'ts': time.time(), 'name': 'fresh'},
+                      'gone.example': {'ts': time.time(), 'name': 'gone.example', 'kind': 'domain'}}}
     monkeypatch.setattr(scan.rkn, 'targets', lambda c, cl: [{'target': 'a', 'kind': 'node', 'name': 'A'}])
 
     def denied(t):
         raise urllib.error.HTTPError('u', 401, 'no', {}, None)
     assert scan.step(c, None, data, denied) == scan.BACKOFF_MAX
     assert 'old' not in data['items'] and 'fresh' in data['items']   # свежий держим сутки
+    assert 'gone.example' not in data['items']                       # убранный домен — сразу
 
 
 def test_metrics_and_daily(tmp_path):
