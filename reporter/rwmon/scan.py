@@ -138,13 +138,66 @@ def probe(target, token, check=None, stream=None):
                 out['results'].append({
                     'provider': str(d.get('provider') or f'сканер {d.get("probe_id", "?")}'),
                     'region': str(d.get('region') or ''),
-                    'verdicts': [str(v) for v in (d.get('verdicts') or [])]})
+                    'asn': str(d.get('asn') or ''),
+                    'verdicts': [str(v) for v in (d.get('verdicts') or [])],
+                    'facts': facts(d)})
             elif ev == 'done':
                 break
     finally:
         close = getattr(lines, 'close', None)
         if close:
             close()
+    return out
+
+
+def _evidence(h):
+    e = h.get('probe_evidence')
+    return (e or {}).get('type', '') if isinstance(e, dict) else str(e or '')
+
+
+def _dns_answer(o):
+    out = o.get('outcome') or {}
+    t = out.get('type') if isinstance(out, dict) else ''
+    if t == 'Answer':
+        return ', '.join(str(a) for a in (out.get('addresses') or [])[:3]) or 'пусто'
+    if t == 'NoRecords':
+        return 'нет записей'
+    if t == 'Error':
+        return 'ошибка: ' + str(out.get('message') or '')[:60]
+    return '?'
+
+
+def facts(d):
+    """Что именно увидел сканер, по слоям — из полей ответа cheburcheck (см. github.com/LowderPlay/
+    cheburcheck, website/src/api/probe.rs): ТСПУ — TCP-трассировка до адреса на порт 443 оборвалась
+    без ответа, а на пути найден узел DPI (dpi_hop); по SNI — TLS с нашим именем в SNI к контрольным
+    серверам гаснет на ClientHello; DNS — резолверы в сети провайдера отдают подменённый ответ."""
+    v = set(d.get('verdicts') or [])
+    out = []
+    if 'tspu_block' in v:
+        hop = d.get('dpi_hop')
+        out.append('TCP :443 — на SYN нет ответа (таймаут)' + (f', узел DPI на {hop}-м хопе' if hop else ''))
+    if 'sni_block' in v:
+        hr = [h for h in (d.get('host_results') or []) if isinstance(h, dict)]
+        wl = [h for h in hr if h.get('host') == 'Whitelist'] or hr
+        hello = sum(1 for h in wl if _evidence(h) == 'ClientHello')
+        tcp = sum(1 for h in wl if _evidence(h) == 'ConnectionError')
+        out.append(f'TLS — ClientHello с этим SNI без ответа или сброшен: {hello} из {len(wl)} контрольных серверов'
+                   + (f' (до {tcp} не открылся TCP)' if tcp else ''))
+    if 'dns_spoofing' in v:
+        dns = d.get('dns') or {}
+        obs = [o for o in (dns.get('observations') or []) if isinstance(o, dict)]
+        sus = [o for o in obs if o.get('suspected_spoofing')]
+        ex = '; '.join(f'{o.get("provider", "?")}/{o.get("protocol", "?")} → {_dns_answer(o)}' for o in sus[:2])
+        out.append(f'DNS — подменённый ответ у {len(sus)} из {len(obs)} запросов' + (f': {ex}' if ex else ''))
+    if 'cdn_block' in v:
+        cut = [h.get('probe_evidence', {}).get('bytes') for h in (d.get('host_results') or [])
+               if isinstance(h, dict) and _evidence(h) == 'DataTimeout']
+        cut = [c for c in cut if isinstance(c, (int, float))]
+        if cut:
+            out.append(f'CDN — передача обрывается после ~{max(cut) // 1024} КБ')
+    if d.get('cached'):
+        out.append('(сохранённое измерение cheburcheck)')
     return out
 
 
@@ -166,9 +219,21 @@ def summarize(raw):
                 uncertain += 1
     bad_n = sum(1 for r in res if any(v in BAD for v in r['verdicts']))
     cdn_n = sum(1 for r in res if 'cdn_block' in r['verdicts'])
+    # у кого блок и что именно видно — для «Подробнее» в боте
+    scanners = sorted(({'who': r['provider'] + (f' ({r["region"]})' if r['region'] else ''),
+                        'asn': r.get('asn', ''),
+                        'verdicts': [v for v in r['verdicts'] if v in BAD],
+                        'facts': [f for f in r.get('facts') or [] if not f.startswith('CDN')]}
+                       for r in res if any(v in BAD for v in r['verdicts'])), key=lambda x: x['who'])
     return {'answered': len(res), 'online': raw.get('online', 0), 'ok': ok, 'uncertain': uncertain,
             'bad': bad_n, 'cdn': cdn_n, 'by': {k: sorted(set(v)) for k, v in by.items()},
-            'blocked': bad_n >= MIN_BAD, 'v': 2}
+            'scanners': scanners, 'blocked': bad_n >= MIN_BAD, 'v': 2}
+
+
+def since(prev, s, ts):
+    """С какого времени каждый провайдер видит блок: из прошлого измерения, если видел и тогда."""
+    old = (prev or {}).get('since') or {}
+    return {x['who']: old.get(x['who'], ts) for x in s.get('scanners') or []}
 
 
 def why(item):
@@ -259,7 +324,8 @@ def step(cfg, clients, data, probe_fn=None):
     if not s['answered']:
         log('scan', f'{t["target"]}: ни один сканер не ответил')
         return interval
-    items[t['target']] = dict(s, name=t['name'], kind=t['kind'], ts=time.time(),
+    ts = time.time()
+    items[t['target']] = dict(s, name=t['name'], kind=t['kind'], ts=ts, since=since(items.get(t['target']), s, ts),
                               time=now().strftime('%Y-%m-%d %H:%M'))
     log('scan', ('вне очереди (не открывается из РФ) ' if t.get('urgent') else '')
                 + f'{t["target"]}: ответили {s["answered"]} из {s["online"]}, ok {s["ok"]}'

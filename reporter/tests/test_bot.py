@@ -206,6 +206,7 @@ class BotTest(unittest.TestCase):
         gid = next(iter(b.state['msgs']))
         d = b.details(gid)
         self.assertIn('Не работал за 24 ч', d)
+        self.assertNotIn('Что делать', d)
         self.assertIn('1 ч 35 мин', d)
         self.assertIn('Что горит', b.firing_body()[0])
 

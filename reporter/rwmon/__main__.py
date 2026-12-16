@@ -486,6 +486,8 @@ def main(argv):
               f'не уверены {s["uncertain"]}, блокируют {s["bad"]}')
         if s['bad']:
             print('  ' + scan.why(s))
+            for x in s['scanners']:
+                print(f'  {x["who"]}: ' + ('; '.join(x['facts']) or ', '.join(x['verdicts'])))
         if s['cdn']:
             print('  ' + scan.note(s))
     elif cmd == 'report':
