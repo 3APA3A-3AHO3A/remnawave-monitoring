@@ -63,9 +63,15 @@ def target(labels, multi):
     return out
 
 
+# метки-подробности: меняются у того же сбоя (вид блокировки «по SNI» → «по SNI, подмена DNS»),
+# по ним тишина не должна слетать
+DETAIL_LABELS = {'why'}
+
+
 def ident(labels):
     """Метки, по которым узнаётся один и тот же сбой (для тишины)."""
-    return {k: v for k, v in labels.items() if k not in SERVICE_LABELS and not k.startswith('__')}
+    return {k: v for k, v in labels.items()
+            if k not in SERVICE_LABELS and k not in DETAIL_LABELS and not k.startswith('__')}
 
 
 def parse_time(s):

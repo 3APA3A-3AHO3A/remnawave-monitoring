@@ -153,6 +153,41 @@ class BotTest(unittest.TestCase):
         b.on_callback(q)
         self.assertEqual(b.state['mutes'], [])
 
+    def test_mute_one_address_of_message(self):
+        b = self.make()
+        b.on_alert(payload(alert('Canada'), alert('Relay 4')))
+        gid = next(iter(b.state['msgs']))
+        body, rows = b.render_alert(gid)
+        self.assertIn(f'mp:{gid}', str(rows))                   # в сообщении два адреса — есть выбор
+        q = {'id': 'q', 'data': f'mp:{gid}', 'from': {'id': 1, 'first_name': 'Alex'},
+             'message': {'chat': {'id': -100}, 'message_id': 1, 'rich_message': {}}}
+        b.on_callback(q)
+        self.assertIn('Какой адрес отключить', str(b.fake.edits[-1]))
+        self.assertIn(f'mo:{gid}:1', str(b.fake.edits[-1]))
+        q['data'] = f'mo:{gid}:0'
+        self.assertEqual(b.on_callback(q), 'Отключено навсегда: Canada · Основная')
+        self.assertEqual([m['text'] for m in b.state['mutes']], ['Canada · Основная'])
+        self.assertNotIn('mute', b.state['msgs'][gid])          # сообщение целиком не заглушено
+        sent = len(b.fake.sent)
+        b.state['last'].clear()
+        b.on_alert(payload(alert('Canada', reason='другая причина')))   # отключённый — не идёт
+        self.assertEqual(len(b.fake.sent), sent)
+        b.on_alert(payload(alert('Relay 4')))                    # второй адрес — идёт
+        self.assertEqual(len(b.fake.sent), sent + 2)
+        one = self.make()
+        one.on_alert(payload(alert()))
+        self.assertNotIn('mp:', str(one.render_alert(next(iter(one.state['msgs'])))[1]))
+
+    def test_mute_ignores_changing_block_kind(self):
+        b = self.make()
+        a = alert('d.example', rule='Блокировка РФ: сканеры видят блок')
+        a['labels']['why'] = 'по SNI'
+        b.on_alert(payload(a))
+        b.mute(next(iter(b.state['msgs'])), bot.FOREVER, 'Alex')
+        a2 = alert('d.example', rule='Блокировка РФ: сканеры видят блок')
+        a2['labels']['why'] = 'по SNI, подмена DNS'
+        self.assertTrue(b.muted(a2))
+
     def test_mute_forever_survives_and_mutes_list(self):
         b = self.make()
         b.on_alert(payload(alert('US 1', rule='Блокировка РФ: адрес в списках')))

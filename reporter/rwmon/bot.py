@@ -22,6 +22,7 @@ from .clients import USER_AGENT, ApiError, Prometheus, _open
 from .util import esc, log, read_json, write_json
 
 FOREVER = 0
+MAX_PICK = 10              # кнопок «отключить один адрес» на сообщение
 MUTE_PRESETS = (60, 360, 1440)
 REPEAT_PRESETS = (30, 60, 180, 360)
 QUIET_PRESETS = {'': 'нет', '23-08': '23–08', '00-09': '00–09', '22-07': '22–07'}
@@ -288,6 +289,8 @@ class Bot:
         else:
             rows = [[F.cb(f'🔕 {_mute_label(m)}', f'm:{gid}:{m}') for m in MUTE_PRESETS],
                     [F.cb('Отключить навсегда', f'm:{gid}:0', 'danger'), F.cb('Подробнее', f'd:{gid}')]]
+            if len(msg['firing']) > 1:
+                rows.append([F.cb('🔕 Отключить один адрес…', f'mp:{gid}')])
         if msg.get('url'):
             rows.append([F.url_btn('Открыть в Grafana', msg['url'])])
         return body, rows
@@ -314,6 +317,29 @@ class Bot:
         self._refresh_copies(gid)
         self.save()
         return 'Заглушено навсегда' if until == FOREVER else f'Заглушено на {_mute_label(minutes)}'
+
+    def pick_body(self, gid):
+        """Экран «какой адрес отключить»: по кнопке на каждый горящий адрес сообщения."""
+        msg = self.state['msgs'].get(gid)
+        if not msg or not msg['firing']:
+            return '<p>Это сообщение уже не найти — заглушите из /status</p>', [[F.cb('← Назад', f'b:{gid}')]]
+        rows = [[F.cb(f'🔕 {F.target(a.get("labels", {}), self.cfg.multi)}'[:60], f'mo:{gid}:{i}')]
+                for i, a in enumerate(msg['firing'][:MAX_PICK])]
+        rows.append([F.cb('← Назад', f'b:{gid}')])
+        return '<p>Какой адрес отключить навсегда? Остальные продолжат приходить. Вернуть — /status.</p>', rows
+
+    def mute_one(self, gid, idx, by):
+        """Отключить навсегда один алерт из сообщения; остальные в нём продолжают приходить."""
+        msg = self.state['msgs'].get(gid)
+        if not msg or not 0 <= idx < len(msg['firing']):
+            return 'Это сообщение уже не найти — заглушите из /status'
+        lb = msg['firing'][idx].get('labels', {})
+        text = F.target(lb, self.cfg.multi)
+        self.state['mutes'].append({'id': secrets.token_hex(3), 'gid': '', 'rule': lb.get('alertname', ''),
+                                    'labels': F.ident(lb), 'text': text, 'until': FOREVER, 'by': by,
+                                    'at': time.time()})
+        self.save()
+        return f'Отключено навсегда: {text}'[:190]
 
     def unmute(self, gid=None, mute_id=None):
         """Вернуть уведомления: по сообщению, по одной записи или все (mute_id='all')."""
@@ -490,6 +516,15 @@ class Bot:
             if kind == 'm':
                 gid, _, minutes = rest.partition(':')
                 return self.mute(gid, int(minutes or 0), self.who(user))
+            if kind == 'mp':
+                self.api.edit(chat, mid, mode, *self.pick_body(rest))
+                return ''
+            if kind == 'mo':
+                gid, _, idx = rest.partition(':')
+                answer = self.mute_one(gid, int(idx or -1), self.who(user))
+                if gid in self.state['msgs']:
+                    self.api.edit(chat, mid, mode, *self.render_alert(gid))
+                return answer
             if kind == 'u':
                 self.unmute(gid=rest)
                 return 'Уведомления возвращены'
