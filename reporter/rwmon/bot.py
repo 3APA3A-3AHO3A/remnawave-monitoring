@@ -289,8 +289,9 @@ class Bot:
         else:
             rows = [[F.cb(f'🔕 {_mute_label(m)}', f'm:{gid}:{m}') for m in MUTE_PRESETS],
                     [F.cb('Отключить навсегда', f'm:{gid}:0', 'danger'), F.cb('Подробнее', f'd:{gid}')]]
-            if len(msg['firing']) > 1:
-                rows.append([F.cb('🔕 Отключить один адрес…', f'mp:{gid}')])
+            if len(msg['firing']) > 1:      # по кнопке на адрес: отключить навсегда только его
+                btns = [F.cb(f'🔕 {name}', f'mo:{gid}:{i}') for i, name in enumerate(self._short_names(msg))]
+                rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
         if msg.get('url'):
             rows.append([F.url_btn('Открыть в Grafana', msg['url'])])
         return body, rows
@@ -317,6 +318,13 @@ class Bot:
         self._refresh_copies(gid)
         self.save()
         return 'Заглушено навсегда' if until == FOREVER else f'Заглушено на {_mute_label(minutes)}'
+
+    def _short_names(self, msg):
+        """Короткие имена адресов для кнопок: «Canada · 203.0.113.7» → «Canada». Если короткие
+        совпали (один хост в двух панелях) — полное имя."""
+        full = [F.target(a.get('labels', {}), self.cfg.multi) for a in msg['firing'][:MAX_PICK]]
+        short = [f.split(' · ')[0] for f in full]
+        return [(sh if short.count(sh) == 1 else f)[:40] for sh, f in zip(short, full)]
 
     def pick_body(self, gid):
         """Экран «какой адрес отключить»: по кнопке на каждый горящий адрес сообщения."""
