@@ -533,7 +533,7 @@ def rules(cfg):
         _rule('rwmon-node-overload', 'Нода перегружена', f'''
 (
   (
-    (avg_over_time(rwmon_node_cpu_load5[{om}m]) > {cfg.node_load:g}) * 100
+    (avg_over_time(rwmon_node_cpu_load5[{om}m]) > {cfg.node_load:g})
     or on (panel, node_uuid) (avg_over_time(rwmon_node_memory_used_ratio[{om}m]) > {cfg.node_memory:g}) * -100
   )
 ) {NAMES}''', '2m', 'Нода перегружена', 'Нагрузка на ноде снизилась',
@@ -541,9 +541,11 @@ def rules(cfg):
               f'{cfg.node_memory * 100:.0f}% памяти. Пороги — [alerts] node_load, node_memory, '
               'node_overload_minutes. Быстрый алерт о памяти — «На ноде кончается память».', 'all',
               severity='warning', window=max(1800, om * 120), any_value=True,
-              # CPU — процент на ядро, память — тот же процент со знаком минус
-              reason='{{ $s := printf "%.0f" $values.B.Value }}{{ if eq (slice $s 0 1) "-" }}'
-                     'занято {{ slice $s 1 }}% памяти{{ else }}нагрузка CPU {{ $s }}% на ядро{{ end }}'),
+              # CPU — load average на ядро как есть (это очередь задач, а не процент занятости:
+              # при steal или медленном диске он бывает 50–90 при почти пустом CPU),
+              # память — процент со знаком минус (сравнение через slice: lt в Grafana 13 падает)
+              reason='{{ $s := printf "%.1f" $values.B.Value }}{{ if eq (slice $s 0 1) "-" }}'
+                     'занято {{ slice $s 1 }}% памяти{{ else }}load average {{ $s }} на ядро{{ end }}'),
         # Только падение при нехватке памяти: панель перезапускает Xray при каждой правке
         # конфиг-профиля, поэтому число перезапусков само по себе ничего не значит.
         _rule('rwmon-xray-restarts', 'Xray на ноде упал из-за нехватки памяти', f'''
