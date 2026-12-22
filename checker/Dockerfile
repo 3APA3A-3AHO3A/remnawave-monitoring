@@ -1,4 +1,4 @@
-# xray-checker v1.3.1 с пятью патчами: Hysteria2 + Salamander packetSize, повторные попытки,
+# xray-checker v1.3.1 с шестью патчами: Hysteria2 + Salamander packetSize, keepAlivePeriod, повторные попытки,
 # изменения хостов без перезапуска, IP выхода и причина сбоя в метриках, новое API libxray.
 #
 # Официальный xray-checker теряет параметр packetSize у обфускации Salamander.
@@ -9,6 +9,10 @@
 # check-retries.patch: одна неудачная попытка (например, EOF от WARP после простоя)
 # больше не считается сбоем — проверка повторяется PROXY_CHECK_ATTEMPTS раз
 # с паузой PROXY_CHECK_RETRY_DELAY секунд.
+#
+# xray-hysteria-keepalive.patch: keepAlivePeriod из подписки (параметр fm ссылки или finalmask
+#   в Xray JSON) попадает в конфиг Xray. Без него сервер закрывает соединение Hysteria после
+#   нескольких секунд тишины (его maxIdleTimeout), хотя клиенты остаются на связи.
 #
 # name-refresh.patch: любое изменение хоста в панели подхватывается само, без перезапуска.
 #   xray-checker сравнивал новую подписку со старой только по подключению (адрес, порт,
