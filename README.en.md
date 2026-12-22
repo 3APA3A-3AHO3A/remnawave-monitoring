@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/en/install.md">🚀 Install</a> &nbsp;·&nbsp; <a href="docs/en/README.md">📖 Documentation</a> &nbsp;·&nbsp; <a href="docs/en/troubleshooting.md">🛠 Troubleshooting</a> &nbsp;·&nbsp; <a href="README.md">🇷🇺 Русский</a>
+  <a href="docs/en/install.md">🚀 Install</a> &nbsp;·&nbsp; <a href="https://rw-tools.gitbook.io/remnawave-monitoring/en/">📖 Documentation</a> &nbsp;·&nbsp; <a href="docs/en/troubleshooting.md">🛠 Troubleshooting</a> &nbsp;·&nbsp; <a href="README.md">🇷🇺 Русский</a>
 </p>
 
 Monitoring for [Remnawave](https://docs.rw) administrators. It watches panels, nodes and hosts, draws charts in Grafana and writes to Telegram when something breaks and when it recovers. The wizard, the messages and the dashboard are in Russian.
@@ -52,6 +52,8 @@ cd /opt/remnawave-monitoring && sudo ./install.sh
 - All services listen on `127.0.0.1` only. Tokens stay in `config.toml` on your server, readable only by its owner.
 
 ## Documentation
+
+Easier to read on the site, with a menu and search: **[rw-tools.gitbook.io/remnawave-monitoring/en](https://rw-tools.gitbook.io/remnawave-monitoring/en/)**. The same pages in the repository:
 
 | Page | About |
 |---|---|
