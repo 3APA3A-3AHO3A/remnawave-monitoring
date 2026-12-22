@@ -5,11 +5,14 @@
 #   sudo ./install.sh               установить; если уже стоит — обновить
 #   sudo ./install.sh --configure   заново ответить на вопросы (прежние настройки сохранятся рядом)
 #   sudo ./install.sh --add-panel   добавить ещё одну панель
+#   sudo ./install.sh --version X.Y.Z   вернуться на указанную версию (потом ./install.sh — снова на последнюю)
+#   с --build образы собираются на этом сервере, а не скачиваются
 # Папка установки: /opt/remnawave-monitoring, другая — RWMON_DIR=/путь
 set -euo pipefail
 
 REPO="https://github.com/3APA3A-3AHO3A/remnawave-monitoring.git"
 DIR="${RWMON_DIR:-/opt/remnawave-monitoring}"
+BUILD=""   # --build для apply.sh
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
@@ -71,23 +74,40 @@ as_owner() {
   if [ "$owner" = root ] || [ "$owner" = UNKNOWN ]; then "$@"; else sudo -u "$owner" "$@"; fi
 }
 
+git_here() { as_owner git "$@"; }
+
+use_version() {
+  [ -d .git ] || die "Папка $DIR скачана без git, выбрать версию нельзя."
+  local tag="v${1#v}"
+  step "Перехожу на версию ${tag#v}"
+  git_here fetch -q --tags origin || say "Нет связи с GitHub, ищу версию среди скачанных."
+  git_here rev-parse -q --verify "refs/tags/$tag" >/dev/null || die "Версии ${tag#v} нет. Список: git tag"
+  git_here checkout -q "$tag" || die "Не удалось сменить версию: в папке есть свои изменения."
+}
+
+# имя и версия образа — из docker-compose.yml
+image() { sed -n 's|^ *image:.* \([^ ]*/rwmon-reporter:[^ ]*\)$|\1|p' docker-compose.yml | head -1; }
+
 update_code() {
   [ -d .git ] || return 0
   step "Обновляю до последней версии"
-  as_owner git pull --ff-only -q || die "Не удалось обновить: в папке есть свои изменения или нет связи с GitHub."
+  # после --version папка стоит на теге, а не на ветке
+  git_here symbolic-ref -q HEAD >/dev/null || git_here checkout -q main || die "Не удалось вернуться на ветку main: в папке есть свои изменения."
+  git_here pull --ff-only -q || die "Не удалось обновить: в папке есть свои изменения или нет связи с GitHub."
 }
 
 wizard() {
   [ -r /dev/tty ] || die "Мастеру нужен терминал. Запустите ./install.sh в обычной SSH-сессии."
   step "Готовлю мастер настройки"
-  docker build -q --label rwmon=1 -t rwmon-reporter:local reporter >/dev/null
-  docker run --rm -it --network host -v "$DIR:/setup" rwmon-reporter:local setup "$@" < /dev/tty
+  [ -n "$(image)" ] || update_code   # папка старой версии, ещё без готовых образов
+  ./apply.sh --images $BUILD
+  docker run --rm -it --network host -v "$DIR:/setup" "$(image)" setup "$@" < /dev/tty
 }
 
 reserve_ports() {
   local value file=/etc/sysctl.d/90-rwmon.conf
   value="$(docker run --rm --network host -v "$DIR/config.toml:/config/config.toml:ro" \
-    rwmon-reporter:local ports 2>/dev/null || true)"
+    "$(image)" ports 2>/dev/null || true)"
   [ -n "$value" ] || return 0
   say "Закрепляю порты проверок, чтобы их не заняли другие программы ($file)"
   echo "net.ipv4.ip_local_reserved_ports = $value" > "$file"
@@ -97,11 +117,8 @@ reserve_ports() {
 setting() { sed -n "s/^$1=//p" .env | tail -1 | sed "s/^'\(.*\)'\$/\1/; s/^\"\(.*\)\"\$/\1/"; }
 
 start() {
-  step "Собираю и запускаю. Первый раз это занимает 3–10 минут"
-  local mem
-  mem="$(awk '/^(MemAvailable|SwapFree):/ {s += $2} END {print int(s / 1024)}' /proc/meminfo)"
-  [ "$mem" -ge 1500 ] || say "Свободной памяти ${mem} МБ. Если сборка оборвётся, добавьте swap и запустите ./install.sh ещё раз."
-  ./apply.sh
+  step "Скачиваю образы и запускаю"
+  ./apply.sh $BUILD
   step "Проверяю"
   local out=""
   for _ in 1 2 3 4 5 6; do
@@ -135,15 +152,26 @@ finish_new() {
 }
 
 main() {
-  local mode="${1:-}"
-  case "$mode" in
-    ''|--configure|--add-panel) ;;
-    -h|--help) sed -n '2,9s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
-    *) die "Не знаю параметр $mode. Есть --configure и --add-panel." ;;
-  esac
+  local mode="" version=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --configure|--add-panel) mode="$1" ;;
+      --version) mode="$1"; version="${2:-}"; shift
+        [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Укажите версию, например: --version 3.13.0" ;;
+      --build) BUILD=--build ;;
+      -h|--help) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+      *) die "Не знаю параметр $1. Есть --configure, --add-panel, --version и --build." ;;
+    esac
+    shift
+  done
   prepare_system
   get_code
-  if [ "$mode" = --add-panel ]; then
+  if [ "$mode" = --version ]; then
+    [ -f config.toml ] || die "Мониторинг ещё не настроен. Запустите ./install.sh без параметров."
+    use_version "$version"
+    start
+    step "Готово, версия ${version#v}. Вернуться на последнюю: sudo ./install.sh"
+  elif [ "$mode" = --add-panel ]; then
     [ -f config.toml ] || die "Мониторинг ещё не настроен. Запустите ./install.sh без параметров."
     wizard --add-panel
     reserve_ports

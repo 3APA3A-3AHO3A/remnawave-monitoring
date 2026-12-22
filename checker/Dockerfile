@@ -30,7 +30,7 @@
 #   (base64 на входе и выходе) — переходник на новую share.ConvertShareLinksToXrayJson.
 #
 # Когда исправления появятся в самом xray-checker, этот файл можно удалить
-# и вернуть в docker-compose.yml готовый образ kutovoys/xray-checker.
+# и взять в docker-compose.yml образ kutovoys/xray-checker.
 
 FROM golang:1.27-alpine AS builder
 ARG XC_VERSION=v1.3.1
@@ -53,6 +53,8 @@ RUN go get github.com/xtls/xray-core@${XRAY_CORE} github.com/xtls/libxray@${LIBX
 RUN go build -ldflags="-s -w -X main.version=${XC_VERSION}-rwmon" -o /usr/bin/xray-checker .
 
 FROM alpine:3.25
+# по этой метке apply.sh находит старые версии образа
+LABEL rwmon="1"
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata && \
     adduser -D -u 1000 appuser && \
     mkdir -p /app/geo && chown -R appuser:appuser /app

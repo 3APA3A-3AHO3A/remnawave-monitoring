@@ -19,7 +19,8 @@ docker compose exec reporter python -m rwmon check
 | no messages arrive | the bot must be in the chat. If it has a webhook or another service listens to it, the buttons will not work: create a separate bot |
 | the "node metrics missing" alert | port 9100 on the node is closed to the monitoring server, or the script was not run on the node: [Node servers](nodes.md) |
 | Grafana rejects the password | the values in `.env` apply only to the first start. Reset: `docker compose exec grafana grafana cli admin reset-admin-password NEW` |
-| the build stopped, the log says `killed` | not enough memory. Add swap and run `./install.sh` again |
+| `Не удалось скачать …, собираю на этом сервере` (cannot download, building here) | the server could not reach `ghcr.io`. The build takes 3–10 minutes and needs about 1.5 GB of free memory including swap. Check access: `curl -I https://ghcr.io/v2/` (a 401 answer is fine) |
+| the build stopped, the log says `killed` | not enough memory. Allow access to `ghcr.io` or add swap and run `./install.sh` again |
 | `port is already allocated`, `address already in use` | another program holds the port. Change `GRAFANA_PORT`, `PROMETHEUS_PORT` or `REPORTER_PORT` in `.env`, then run `./apply.sh` |
 
 Logs:

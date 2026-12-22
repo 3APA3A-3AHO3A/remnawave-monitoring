@@ -4,6 +4,10 @@
 #
 # Настройки панелей, Telegram и проверок — в config.toml,
 # порты и логин Grafana — в .env. После изменений: ./apply.sh
+#
+# Образы rwmon-reporter и rwmon-xray-checker скачиваются готовыми. Их версия — это версия
+# проекта, она записана только здесь (в двух строках image: ghcr.io/…). Папки в build —
+# исходники тех же образов: apply.sh собирает из них, если скачать не вышло.
 
 x-logging: &logging
   driver: json-file
@@ -12,10 +16,8 @@ x-logging: &logging
 services:
   # Собирает конфиги Prometheus, Grafana и проверок из config.toml и завершается
   config:
-    build:
-      context: ./reporter
-      labels: { rwmon: "1" }
-    image: rwmon-reporter:local
+    build: ./reporter
+    image: &reporter-image ghcr.io/3apa3a-3aho3a/rwmon-reporter:3.13.0
     container_name: rwmon-config
     command: ["render"]
     restart: "no"
@@ -85,10 +87,8 @@ services:
 
   # Метрики панелей, список хостов для проверок, GeoCheck и ежедневная сводка
   reporter:
-    build:
-      context: ./reporter
-      labels: { rwmon: "1" }
-    image: rwmon-reporter:local
+    build: ./reporter
+    image: *reporter-image
     container_name: rwmon-reporter
     network_mode: host
     restart: unless-stopped
@@ -114,10 +114,8 @@ services:
   checker:
     # xray-checker v1.3.1 + патчи: Hysteria2 packetSize, повторные попытки, IP выхода
     # и причина сбоя в метриках (см. checker/Dockerfile)
-    build:
-      context: ./checker
-      labels: { rwmon: "1" }      # по этой метке apply.sh убирает старые версии образа
-    image: rwmon-xray-checker:local
+    build: ./checker
+    image: ghcr.io/3apa3a-3aho3a/rwmon-xray-checker:3.13.0
     container_name: rwmon-checker
     network_mode: host
     restart: unless-stopped
