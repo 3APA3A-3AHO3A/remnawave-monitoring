@@ -19,6 +19,7 @@ import os
 import re
 import socket
 import ssl
+import subprocess
 import threading
 import urllib.error
 import urllib.parse
@@ -29,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import egress, feed, gemini, links, proxies, rkn, scan
 from .clients import DNS_RETRY_DELAY, ApiError, Prometheus, Remnawave, is_dns_error
-from .util import log, read_json, resolve_ip
+from .util import log, node_ip, read_json, resolve_ip
 
 HELP = {
     'rwmon_panel_up': ('gauge', 'API панели отвечает (1) или нет (0)'),
@@ -74,7 +75,7 @@ HELP = {
     'rwmon_rkn_scan_answered': ('gauge', 'Сканеры cheburcheck: сколько ответили'),
     'rwmon_rkn_scan_timestamp_seconds': ('gauge', 'Когда адрес последний раз проверяли сканерами'),
     'rwmon_site_up': ('gauge', 'Сайт открывается (1) или нет (0)'),
-    'rwmon_site_status_code': ('gauge', 'HTTP-код ответа сайта'),
+    'rwmon_site_status_code': ('gauge', 'HTTP-код ответа сайта, 0 — нет ответа'),
     'rwmon_site_response_seconds': ('gauge', 'Время ответа сайта'),
     'rwmon_site_cert_expiry_timestamp_seconds': ('gauge', 'Когда истекает сертификат сайта'),
     'rwmon_address_info': ('gauge', 'Какие хосты смотрят на этот адрес (для проб из РФ)'),
@@ -237,7 +238,7 @@ def collect_panel(panel, rw, lines, state, multi=False, node_ips=None, node_targ
         name = n.get('name') or uid
         lines.add('rwmon_node_info', dict(nl, node_name=name, node=f'{name} · {panel.title}' if multi else name,
                                           country=(n.get('countryCode') or '').upper()), 1)
-        ip = resolve_ip((getattr(panel, 'node_address', None) or {}).get(name) or str(n.get('address') or ''), state)
+        ip = node_ip(panel, n, state)
         if ip:
             lines.add('rwmon_node_address', dict(nl, ip=ip), 1)
             if node_ips is not None:
@@ -365,8 +366,8 @@ def rkn_lines(data, lines):
     if not data:
         return
     for x in data.get('items') or []:
-        if not x.get('ok'):
-            continue
+        if not x.get('ok') and not x.get('blocked'):
+            continue                  # не проверен; прошлую блокировку rkn.run сохраняет
         name = x['name'] if x['name'] == x['target'] else f'{x["name"]} · {x["target"]}'
         lines.add('rwmon_rkn_blocked', {'target': x['target'], 'kind': x['kind'], 'name': name,
                                         'why': x.get('why', '')}, 1 if x.get('blocked') else 0)
@@ -400,9 +401,30 @@ def geocheck_lines(run, lines, cfg):
                                              value=c.get('value', '')), 1)
 
 
+def cert_expiry(host, port, timeout):
+    """Когда истекает сертификат сайта (или None). Сертификат, который не прошёл проверку
+    (истёк, самоподписанный, чужое имя), тоже читаем: иначе истёкший выглядел бы обновлённым."""
+    ctx = ssl.create_default_context()
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host) as tls:
+                return ssl.cert_time_to_seconds(tls.getpeercert()['notAfter'])
+    except ssl.SSLCertVerificationError:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        with ctx.wrap_socket(sock, server_hostname=host) as tls:
+            der = tls.getpeercert(True)
+    # без проверки ssl отдаёт только сам сертификат, срок из него достаёт openssl
+    text = subprocess.run(['openssl', 'x509', '-inform', 'der', '-noout', '-enddate'], input=der,
+                          capture_output=True, check=True, timeout=timeout).stdout.decode()
+    return ssl.cert_time_to_seconds(text.strip().partition('=')[2])
+
+
 def check_site(site, timeout=15):
-    """Открыть страницу как браузер: код ответа, время, ключевое слово и срок сертификата."""
-    out = {'up': 0, 'code': None, 'seconds': None, 'cert': None}
+    """Открыть страницу как браузер: код ответа (0 — сайт не ответил), время, ключевое слово
+    и срок сертификата."""
+    out = {'up': 0, 'code': 0, 'seconds': None, 'cert': None}
     req = urllib.request.Request(site.url, headers=BROWSER)
     for attempt in (1, 2):
         started = time.time()
@@ -424,12 +446,9 @@ def check_site(site, timeout=15):
     host = urllib.parse.urlsplit(site.url)
     if host.scheme == 'https':
         try:
-            ctx = ssl.create_default_context()
-            with socket.create_connection((host.hostname, host.port or 443), timeout=timeout) as sock:
-                with ctx.wrap_socket(sock, server_hostname=host.hostname) as tls:
-                    out['cert'] = ssl.cert_time_to_seconds(tls.getpeercert()['notAfter'])
+            out['cert'] = cert_expiry(host.hostname, host.port or 443, timeout)
         except Exception:
-            pass                     # сертификат не прошёл проверку — сайт и так будет «не открывается»
+            pass                     # сайт не отвечает — об этом скажет «Сайт не открывается»
     return out
 
 
@@ -554,7 +573,7 @@ def host_state(h, ru, node, entry, entry_seen=True):
     """Итог по хосту. ru — из РФ: 1 открылся хоть с одной пробы, 0 ни с одной, None — нет
     данных (хост из РФ не проверяется или пробы молчат). node / entry — с сервера мониторинга
     напрямую на ноду и через вход (у хостов без отдельного входа entry = node).
-    entry_seen — вход хоть раз открывался из-за границы за сутки: у прокладок, до которых
+    entry_seen — вход хоть раз открывался из-за границы за ENTRY_SEEN: у прокладок, до которых
     из-за границы не достучаться, «вход не отвечает» ничего не говорит."""
     if ru == 1:
         return OK
@@ -570,18 +589,34 @@ def host_state(h, ru, node, entry, entry_seen=True):
     return OK
 
 
+ENTRY_SEEN = '30d'      # за этот срок вход хоть раз открылся — значит, из-за границы он доступен
+
+
 def nl_results(prom, state):
-    """С сервера мониторинга: {(проверка, имя): 0/1} и имена, чей вход за сутки ни разу не открылся."""
+    """С сервера мониторинга: {(проверка, имя): 0/1} и имена, чей вход за ENTRY_SEEN ни разу не
+    открылся. Срок длинный: вход, что лежит вторые сутки, — это сбой, а не «из-за границы
+    не достучаться». Запрос тяжёлый, поэтому раз в час или когда упал ещё один вход."""
     try:
         now = {(m.get('check'), m.get('name')): int(v) for m, v in
                prom.query('max by (check, name) (xray_proxy_status{check=~"xray|entry"})')}
-        never = {m.get('name') for m, v in
-                 prom.query('max by (name) (max_over_time(xray_proxy_status{check="entry"}[24h])) == 0')}
     except Exception as e:
         _warn(state, 'nl-results', f'результаты проверок из Prometheus: {e}')
         return None, set()
     state.pop('nl-results', None)
-    return now, never
+    try:
+        down = {name for (check, name), v in now.items() if check == 'entry' and v == 0}
+        cached = state.get('entry-never')
+        if down and (not cached or not down <= cached[0] or time.time() - cached[1] > 3600):
+            never = {m.get('name') for m, v in prom.query(
+                f'max by (name) (max_over_time(xray_proxy_status{{check="entry"}}[{ENTRY_SEEN}])) == 0')}
+            cached = state['entry-never'] = (down, time.time(), never)
+        if cached:                   # открылся — значит, доступен
+            cached[2].difference_update(name for (check, name), v in now.items() if check == 'entry' and v)
+        state.pop('nl-never', None)
+    except Exception as e:           # текущие результаты важнее: остаёмся с прошлым ответом
+        _warn(state, 'nl-never', f'история входов из Prometheus: {e}')
+        cached = state.get('entry-never')
+    return now, cached[2] & down if cached else set()
 
 
 def state_lines(hosts, fresh, nl, never, lines, urgent=None):
@@ -673,7 +708,7 @@ class Exporter:
             urgent = {}
             state_lines(links.HOSTS, fresh, nl, never, lines, urgent)
             if self.cfg.rkn_token:
-                scan.set_urgent(urgent)
+                scan.set_urgent({ip: name for ip, name in urgent.items() if rkn.allowed(self.cfg, ip, name)})
         site_lines(list(self.sites.values()), lines)
         if self.exit_lookup is not None:
             exit_lines(self.prom, self.exit_lookup, lines, self.state)
@@ -707,9 +742,13 @@ class Exporter:
         while True:
             for site in self.cfg.sites:
                 try:
-                    self.sites[site.name] = (site, check_site(site))
+                    r = check_site(site)
                 except Exception as e:       # проверка сайта не должна ронять reporter
                     _warn(self.state, 'site:' + site.name, f'сайт {site.name}: {e!r}')
+                    r = {'up': 0, 'code': 0, 'seconds': None, 'cert': None}
+                if r['cert'] is None and site.name in self.sites:
+                    r['cert'] = self.sites[site.name][1]['cert']   # не прочитался — срок прежний
+                self.sites[site.name] = (site, r)
             time.sleep(SITE_EVERY)
 
     def loop(self):

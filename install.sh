@@ -89,7 +89,7 @@ use_version() {
 image() { sed -n 's|^ *image:.* \([^ ]*/rwmon-reporter:[^ ]*\)$|\1|p' docker-compose.yml | head -1; }
 
 update_code() {
-  [ -d .git ] || return 0
+  [ -d .git ] || { say "Папка $DIR скачана без git: новую версию не скачиваю, только применяю настройки."; return 0; }
   step "Обновляю до последней версии"
   # после --version папка стоит на теге, а не на ветке
   git_here symbolic-ref -q HEAD >/dev/null || git_here checkout -q main || die "Не удалось вернуться на ветку main: в папке есть свои изменения."
@@ -170,7 +170,13 @@ main() {
     [ -f config.toml ] || die "Мониторинг ещё не настроен. Запустите ./install.sh без параметров."
     use_version "$version"
     start
-    step "Готово, версия ${version#v}. Вернуться на последнюю: sudo ./install.sh"
+    step "Готово, версия ${version#v}"
+    if grep -q '^use_version()' install.sh 2>/dev/null; then
+      say "Вернуться на последнюю: sudo ./install.sh"
+    else   # скрипт той версии ещё не умеет возвращаться с тега
+      say "Вернуться на последнюю:"
+      say "  curl -fsSL https://raw.githubusercontent.com/3APA3A-3AHO3A/remnawave-monitoring/main/install.sh | sudo bash"
+    fi
   elif [ "$mode" = --add-panel ]; then
     [ -f config.toml ] || die "Мониторинг ещё не настроен. Запустите ./install.sh без параметров."
     wizard --add-panel

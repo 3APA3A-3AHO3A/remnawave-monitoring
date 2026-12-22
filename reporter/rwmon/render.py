@@ -154,16 +154,18 @@ NAMES = '* on (panel, node_uuid) group_left (node_name, panel_title) topk by (pa
 
 
 # Причина сбоя проверки хоста: xray_proxy_error_code (патч rwmon-metrics.patch) → текст.
-# Числа совпадают с константами в патче (checker/errcode.go).
+# Числа совпадают с константами в патче (checker/errcode.go). Проверка идёт через локальный
+# Xray, поэтому отказ, сброс, DNS и TLS до самого хоста почти всегда выглядят как закрытое
+# соединение (3) или таймаут (2), а 6 говорит о проверочном сайте.
 ERROR_REASONS = {
     2: 'хост не ответил вовремя (таймаут)',
     3: 'соединение закрыто без ответа',
     4: 'соединение сброшено',
     5: 'в соединении отказано',
-    6: 'ошибка TLS',
-    7: 'имя хоста не разрешилось (DNS)',
+    6: 'ошибка TLS проверочного сайта',
+    7: 'имя проверочного сайта не разрешилось (DNS)',
     8: 'ответ пришёл, но не тот',
-    9: 'Xray проверки не смог подключиться к хосту',
+    9: 'не отвечает Xray самой проверки (на сервере, с которого она идёт)',
 }
 
 
@@ -544,7 +546,7 @@ def rules(cfg):
                  'тревогой не считается: клиенты ходят на IP ноды.',
                  'all', reason='{{ $labels.why }}')]
           if cfg.rkn_enabled and cfg.rkn_token else []),
-        _rule('rwmon-reporter-down', 'reporter не отвечает', '(up{job="reporter"} == 0) * 0 + 1', '3m',
+        _rule('rwmon-reporter-down', REPORTER_DOWN, '(up{job="reporter"} == 0) * 0 + 1', '3m',
               'reporter не отвечает — данные панелей не собираются', 'reporter снова работает',
               'Посмотрите журнал: docker compose logs --tail 50 reporter', 'all'),
         _rule('rwmon-hosts-unchecked', 'Хосты не проверяются', unchecked(cfg), '20m',
@@ -622,7 +624,10 @@ def rules(cfg):
               'Сайт не открывается из РФ', 'Сайт снова открывается из РФ',
               'Ни одна проба из РФ не может открыть страницу.', 'all'),
         _rule('rwmon-site-cert', 'Сертификат скоро истекает',
-              '((rwmon_site_cert_expiry_timestamp_seconds - time()) / 86400) < 14', '1h',
+              # last_over_time: пока сайт не отвечает или reporter перезапускается, срок прежний;
+              # сайт, убранный из config.toml, через час из алерта уходит
+              '((last_over_time(rwmon_site_cert_expiry_timestamp_seconds[1d]) - time()) / 86400) < 14 '
+              'and on (site) last_over_time(rwmon_site_up[1h])', '1h',
               'Сертификат истекает меньше чем через 14 дней', 'Сертификат обновлён',
               'Проверьте автопродление сертификата (certbot / acme.sh).', 'all', severity='warning',
               labels={'repeat': 'daily'}, any_value=True,
@@ -655,21 +660,30 @@ def receivers(cfg):
 BOT_REPEAT_MINUTES = 30     # с ботом Grafana повторяет часто, а как часто напоминать в чат — решает бот
 
 
+DIRECT = 'rwmon-direct'     # чаты напрямую из Grafana, мимо reporter
+REPORTER_DOWN = 'reporter не отвечает'
+
+
+def _telegram(uid, token, chat, topic):
+    settings = {'bottoken': token, 'chatid': chat, 'parse_mode': 'HTML', 'disable_web_page_preview': True,
+                'message': '{{ template "rwmon.message" . }}'}
+    if topic:
+        settings['message_thread_id'] = topic
+    return {'uid': uid, 'type': 'telegram', 'disableResolveMessage': False, 'settings': settings}
+
+
 def contact_points(cfg):
     if cfg.bot:                 # алерты принимает reporter и рассылает их своим ботом, с кнопками
         return {'apiVersion': 1, 'contactPoints': [{'orgId': 1, 'name': 'rwmon-bot', 'receivers': [{
             'uid': 'rwmon-bot', 'type': 'webhook', 'disableResolveMessage': False,
-            'settings': {'url': f'http://127.0.0.1:{cfg.reporter_port}/alert', 'httpMethod': 'POST'}}]}]}
+            'settings': {'url': f'http://127.0.0.1:{cfg.reporter_port}/alert', 'httpMethod': 'POST'}}]},
+            # «reporter не отвечает» через сам reporter не дойдёт — это сообщение Grafana шлёт сама
+            {'orgId': 1, 'name': DIRECT, 'receivers': [
+                _telegram(f'{DIRECT}-{i}', cfg.bot.token, chat, topic)
+                for i, (chat, topic) in enumerate(dict.fromkeys((t.chat_id, t.topic_id) for t in cfg.chats()), 1)]}]}
     items = []
     for name, uid, tg in receivers(cfg).values():
-        settings = {'bottoken': tg.bot_token, 'chatid': tg.chat_id,
-                    'parse_mode': 'HTML', 'disable_web_page_preview': True,
-                    'message': '{{ template "rwmon.message" . }}'}
-        if tg.topic_id:
-            settings['message_thread_id'] = tg.topic_id
-        items.append({'orgId': 1, 'name': name,
-                      'receivers': [{'uid': uid, 'type': 'telegram',
-                                     'disableResolveMessage': False, 'settings': settings}]})
+        items.append({'orgId': 1, 'name': name, 'receivers': [_telegram(uid, tg.bot_token, tg.chat_id, tg.topic_id)]})
     return {'apiVersion': 1, 'contactPoints': items}
 
 
@@ -685,7 +699,8 @@ def policies(cfg):
             'orgId': 1, 'receiver': 'rwmon-bot',
             'group_by': ['grafana_folder', 'alertname'],
             'group_wait': '30s', 'group_interval': '2m', 'repeat_interval': f'{BOT_REPEAT_MINUTES}m',
-            'routes': daily}]}
+            'routes': [{'receiver': DIRECT, 'object_matchers': [['alertname', '=', REPORTER_DOWN]],
+                        'repeat_interval': f'{cfg.repeat_minutes}m'}] + daily}]}
     rcv = receivers(cfg)
     routes = [{'receiver': name, 'object_matchers': [['alertname', '=~', '.+']], 'continue': True,
                'routes': daily} for name, _, _ in rcv.values()]

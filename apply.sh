@@ -28,6 +28,19 @@ build() {   # образ, папка
   docker build -q -t "$1" "$2" >/dev/null
 }
 
+# скачать; сразу после выхода версии образы ещё публикуются — тогда подождать до 10 минут
+fetch() {
+  tries=0
+  while ! err="$(docker pull -q "$1" 2>&1 >/dev/null)"; do
+    case "$err" in *"not found"*|*"manifest unknown"*) ;; *) return 1 ;; esac
+    ! docker image inspect "$1" >/dev/null 2>&1 || return 1
+    [ "$tries" -lt 20 ] || return 1
+    [ "$tries" -gt 0 ] || echo "Образ ${1##*/} ещё публикуется, жду до 10 минут (Ctrl+C и ./apply.sh --build — собрать здесь)"
+    tries=$((tries + 1))
+    sleep 30
+  done
+}
+
 prepare() {   # имя образа, папка с исходниками
   img="$(image "$1")"
   if [ -n "$BUILD" ]; then
@@ -36,7 +49,7 @@ prepare() {   # имя образа, папка с исходниками
   elif [ -n "$(git -c safe.directory="$PWD" status --porcelain -- "$2" 2>/dev/null)" ]; then
     echo "В папке $2 есть свои изменения, поэтому собираю $1 из неё"
     build "$img" "$2"
-  elif docker pull -q "$img" >/dev/null 2>&1; then
+  elif fetch "$img"; then
     echo "Скачан ${img##*/}"
   elif docker image inspect "$img" >/dev/null 2>&1; then
     echo "Не удалось проверить ${img##*/}, использую уже скачанный"

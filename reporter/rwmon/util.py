@@ -36,9 +36,16 @@ def write_json(path, data):
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=folder, prefix='.tmp-')
-    with os.fdopen(fd, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except BaseException:            # диск полон — не оставлять обрывки
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def gb(n):
@@ -82,7 +89,14 @@ def resolve_ip(address, state):
         return cached[0]
     try:
         ip = socket.getaddrinfo(address, None, socket.AF_INET)[0][4][0]
-    except OSError:
+    except (OSError, UnicodeError):  # UnicodeError — адрес, который не может быть доменом
         ip = cached[0] if cached else ''
     state['ip:' + address] = (ip, time.time())
     return ip
+
+
+def node_ip(panel, node, state):
+    """IP ноды: из node_address панели (у ноды на сервере самой панели адрес внутренний),
+    иначе адрес из панели."""
+    own = (getattr(panel, 'node_address', None) or {}).get(str(node.get('name') or ''))
+    return resolve_ip(own or str(node.get('address') or ''), state)

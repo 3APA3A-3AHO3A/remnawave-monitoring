@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 
 from . import exporter, links
-from .util import esc, log, now, read_json, resolve_ip, write_json
+from .util import esc, log, node_ip, now, read_json, write_json
 
 API = 'https://cheburcheck.ru/api/v1'
 PAUSE = 4                   # между запросами: заявлено 30 в минуту, на деле 429 бывает и при 24
@@ -83,7 +83,7 @@ def targets(cfg, clients, state=None):
         for n in nodes:
             if not isinstance(n, dict):
                 continue
-            ip = resolve_ip(host_of(n.get('address')), state)
+            ip = node_ip(p, dict(n, address=host_of(n.get('address'))), state)
             if not exporter.node_is_watched(n, p):
                 off.add((p.id, ip))
                 continue
@@ -113,9 +113,18 @@ def targets(cfg, clients, state=None):
     for t in out:
         if t['kind'] == 'domain' and t['target'] in links.SNI_ONLY - direct:
             t['sni_only'] = True
+    return [t for t in out if not excluded(cfg, t['target'], t['name'])]
+
+
+def excluded(cfg, target, name):
+    """Адрес или его подпись стоит в [rkn] exclude."""
     skip = {x.lower() for x in cfg.rkn_exclude}
-    return [t for t in out if t['target'].lower() not in skip
-            and not {n.lower() for n in t['name'].split(' / ')} & skip]
+    return target.lower() in skip or bool({n.lower() for n in name.split(' / ')} & skip)
+
+
+def allowed(cfg, ip, name):
+    """Можно ли отдать IP сканерам: публичный и не исключён."""
+    return _public(ip) and not excluded(cfg, ip, name)
 
 
 def _get(path):
@@ -160,6 +169,7 @@ def run(cfg, clients, check=None):
     """Проверить все цели и сохранить rkn/last.json. check — для тестов."""
     check = check or (lambda t: _get('/check?target=' + urllib.parse.quote(t, safe='')))
     items, errors = [], 0
+    before = {x.get('target'): x for x in (load_last(cfg) or {}).get('items') or [] if x.get('blocked')}
     for i, t in enumerate(targets(cfg, clients)):
         if i:
             time.sleep(PAUSE)
@@ -168,7 +178,9 @@ def run(cfg, clients, check=None):
         except Exception as e:
             errors += 1
             log('rkn', f'{t["target"]}: {e}')
-            items.append(dict(t, ok=False))
+            # не ответил про один адрес — это не «пропал из списков»: прошлая блокировка остаётся
+            old = before.get(t['target'])
+            items.append(dict(t, ok=False, **({k: old.get(k, '') for k in ('blocked', 'why', 'cdn')} if old else {})))
             continue
         blocked, why, cdn = verdict(t['kind'], res)
         items.append(dict(t, ok=True, blocked=blocked, why=why, cdn=cdn))

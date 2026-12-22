@@ -79,10 +79,15 @@ class BotTest(unittest.TestCase):
     def test_grafana_sends_to_reporter_with_bot(self):
         cfg = make_cfg(bot={'token': TOKEN, 'admins': [1]})
         cp = render.contact_points(cfg)['contactPoints']
-        self.assertEqual([c['receivers'][0]['type'] for c in cp], ['webhook'])
+        self.assertEqual([[r['type'] for r in c['receivers']] for c in cp], [['webhook'], ['telegram', 'telegram']])
         self.assertIn('/alert', cp[0]['receivers'][0]['settings']['url'])
         pol = render.policies(cfg)['policies'][0]
         self.assertEqual((pol['receiver'], pol['repeat_interval']), ('rwmon-bot', '30m'))
+        # «reporter не отвечает» идёт в чаты мимо reporter
+        rule = next(r for g in render.rules(cfg)['groups'] for r in g['rules'] if r['uid'] == 'rwmon-reporter-down')
+        self.assertEqual((pol['routes'][0]['receiver'], pol['routes'][0]['object_matchers']),
+                         (cp[1]['name'], [['alertname', '=', rule['title']]]))
+        self.assertEqual({r['settings']['bottoken'] for r in cp[1]['receivers']}, {TOKEN})
         # без [bot] — как раньше, Telegram напрямую из Grafana
         self.assertEqual(render.contact_points(make_cfg())['contactPoints'][0]['receivers'][0]['type'], 'telegram')
 
@@ -120,6 +125,127 @@ class BotTest(unittest.TestCase):
         self.assertIn('• <b>Relay 3', p['text'])
         self.assertIn('04:15 UTC', p['text'])
         self.assertTrue(p['reply_markup']['inline_keyboard'][0][0]['callback_data'].startswith('m:'))
+
+    def test_telegram_down_message_is_sent_later(self):
+        b = self.make()
+        good, down = b.api.call, [True]
+
+        def call(method, params, timeout=30):
+            if down[0]:
+                raise ApiError(f'telegram/{method} → нет ответа: timed out')
+            return good(method, params, timeout)
+        b.api.call = call
+        b.on_alert(payload(alert()))
+        b.on_alert(payload(alert(status='resolved')))
+        self.assertEqual((len(b.fake.sent), len(b.state['pending'])), (0, 4))
+        # перезапуск reporter: очередь на диске
+        again = bot.Bot(b.cfg, prom=Prom())
+        again.api.call = call
+        down[0] = False
+        for m in again.state['msgs'].values():
+            m['at'] -= 600
+        self.assertFalse(again.flush())
+        texts = [p['rich_message']['html'] for _, p in b.fake.sent]
+        self.assertEqual(len(texts), 4)
+        for chat in {p['chat_id'] for _, p in b.fake.sent}:      # порядок в каждом чате: сбой, восстановление
+            own = [p['rich_message']['html'] for _, p in b.fake.sent if p['chat_id'] == chat]
+            self.assertIn('таймаут', own[0])
+            self.assertIn('снова работает', own[1])
+        self.assertIn('Telegram был недоступен', texts[0])
+        self.assertTrue(all(len(m['copies']) == 2 for m in again.state['msgs'].values()))   # кнопки работают
+        self.assertFalse(again.flush())
+        self.assertEqual(len(b.fake.sent), 4)
+
+    def test_one_broken_chat_does_not_block_others(self):
+        for err, left in (('telegram/x → HTTP 403: bot was kicked', 0), ('telegram/x → HTTP 502: ', 1)):
+            b = self.make()
+            good = b.api.call
+            first = b.chats()[0][0]
+
+            def call(method, params, timeout=30):
+                if params.get('chat_id') == first:
+                    raise ApiError(err)
+                return good(method, params, timeout)
+            b.api.call = call
+            b.on_alert(payload(alert()))
+            self.assertEqual((len(b.fake.sent), len(b.state['pending'])), (1, left), err)
+
+    def test_broken_message_does_not_stop_the_queue(self):
+        b = self.make()
+        good = b.render_alert
+
+        def broken(gid, late=False):
+            if len(b.state['msgs']) == 1:
+                raise KeyError('x')
+            return good(gid, late)
+        b.render_alert = broken
+        b.on_alert(payload(alert()))
+        b.on_alert(payload(alert(status='resolved')))
+        self.assertEqual((len(b.fake.sent), b.state['pending']), (4, []))
+        self.assertIn('🔴', b.fake.sent[0][1]['rich_message']['html'])       # имя алерта всё равно видно
+
+    def test_unclear_failures_are_limited(self):
+        for text, forever in (('telegram/x → нет ответа: timed out', False),
+                              ('telegram/x → нет ответа: <urlopen error timed out>', True),
+                              ('telegram/x → HTTP 502: ', True), ('telegram/x → HTTP 429: ', True)):
+            b = self.make()
+
+            def call(method, params, timeout=30):
+                raise ApiError(text)
+            b.api.call = call
+            b.on_alert(payload(alert()))
+            for _ in range(5):                  # внеочередные попытки не считаются
+                b.flush()
+            self.assertEqual(len(b.state['pending']), 2, text)
+            for _ in range(bot.MAX_TRIES):
+                for p in b.state['pending']:
+                    p['tried'] = 0
+                b.flush()
+            self.assertEqual(len(b.state['pending']), 2 if forever else 0, text)
+
+    def test_muted_while_waiting_is_silent(self):
+        b = self.make()
+        good = b.api.call
+
+        def call(method, params, timeout=30):
+            raise ApiError('telegram/x → HTTP 502: ')
+        b.api.call = call
+        b.on_alert(payload(alert()))
+        b.mute(next(iter(b.state['msgs'])), 60, 'A')
+        b.api.call = good
+        b.flush()
+        self.assertTrue(all(p.get('disable_notification') for _, p in b.fake.sent if 'chat_id' in p))
+
+    def test_full_disk_does_not_lose_alerts(self):
+        b = self.make()
+        b.path = '/proc/no-such/bot.json'
+        b.on_alert(payload(alert()))
+        self.assertEqual(len(b.fake.sent), 2)
+
+    def test_polling_survives_broken_answers(self):
+        b = self.make()
+        errors = iter([ValueError('bad'), KeyError('x'), ApiError('telegram/getUpdates → нет ответа')])
+        calls = []
+
+        class Stop(BaseException):
+            pass
+
+        def call(method, params, timeout=30):
+            if method != 'getUpdates':
+                return {}
+            calls.append(1)
+            e = next(errors, None)
+            if e is None:
+                raise Stop
+            raise e
+        b.api.call = call
+        old, bot.time.sleep = bot.time.sleep, lambda s: None
+        try:
+            with self.assertRaises(Stop):
+                b.poll_forever()
+        finally:
+            bot.time.sleep = old
+        self.assertEqual(len(calls), 4)
 
     def test_repeat_is_throttled(self):
         b = self.make()

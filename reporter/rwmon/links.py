@@ -33,7 +33,7 @@ import json
 import os
 import tempfile
 
-from .util import log, resolve_ip
+from .util import log, node_ip, resolve_ip
 
 # Аутбаунды, которые не ведут на сервер: прямой выход, блок, DNS
 SERVICE_PROTOCOLS = ('freedom', 'blackhole', 'dns', 'loopback')
@@ -187,7 +187,7 @@ def node_targets(rw, names, state):
                          'прокладкой и CDN проверяются только через вход. Дайте токену право читать хосты '
                          'и конфиг-профили.')
         return {}
-    ips = {_uuid(n): resolve_ip(str(n.get('address') or ''), state) for n in nodes if isinstance(n, dict)}
+    ips = {_uuid(n): node_ip(getattr(rw, 'panel', None), n, state) for n in nodes if isinstance(n, dict)}
     inbounds = {_uuid(ib): ib for pr in profiles if isinstance(pr, dict)
                 for ib in (pr.get('inbounds') or []) if isinstance(ib, dict)}
     out = {}
@@ -371,7 +371,7 @@ def node_map(cfg, clients, state, need_profiles=True):
                 continue
             uuid = str(n.get('configProfileUuid') or (n.get('configProfile') or {}).get('activeConfigProfileUuid') or '')
             nodes.append({'panel': p.id, 'name': str(n.get('name') or ''),
-                          'ip': resolve_ip(str(n.get('address') or ''), state),
+                          'ip': node_ip(p, n, state),
                           'profiles': sorted({v for v in (uuid, names.get(uuid, '')) if v})})
     return nodes
 

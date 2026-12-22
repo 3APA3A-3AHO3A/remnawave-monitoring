@@ -7,7 +7,7 @@ A message is short: what happened, where and why — one line per host or node w
 • 🇷🇺 Relay 1 · Основная → Node 1 — с 16:34 UTC · не работает вход (прокладка, CDN), нода отвечает
 ```
 
-The reason in the line: for a host — the verdict (blocked in Russia, broken entry, node not responding, see [Check from Russia](probes.md)); for route checks — timeout, closed connection, refused, TLS or DNS error; for "bypasses ‹check›" — which node's IP the request went out from; for "exits in the wrong place" — the exit country and network; for a website — the response code or "no response"; for a certificate — days left; for "clients vanished" — how many there are now; for "node overloaded" — the CPU or memory percentage. The reason is not part of the alert labels, so a change of reason does not cause extra "recovered" and "down" messages. While something is still down, a reminder comes every `repeat_minutes` (60 min); for certificates — once a day.
+The reason in the line: for a host — the verdict (blocked in Russia, broken entry, node not responding, see [Check from Russia](probes.md)); for route checks — timeout, closed connection, TLS or DNS error of the check website (a refusal or an error of the host itself usually looks like a closed connection or a timeout); for "bypasses ‹check›" — which node's IP the request went out from; for "exits in the wrong place" — the exit country and network; for a website — the response code or "no response"; for a certificate — days left; for "clients vanished" — how many there are now; for "node overloaded" — the CPU or memory percentage. The reason is not part of the alert labels, so a change of reason does not cause extra "recovered" and "down" messages. While something is still down, a reminder comes every `repeat_minutes` (60 min); for certificates — once a day.
 
 | Alert | How it is detected | Sent to |
 |---|---|---|
@@ -41,7 +41,7 @@ The reason in the line: for a host — the verdict (blocked in Russia, broken en
 | Gemini check does not understand the answers | `[gemini]`: an unknown answer through every host for an hour — Google changed the format, the check needs an update | all chats |
 | Node metrics missing | `[node_exporter]`: Prometheus has not been able to scrape the node for 10 minutes — usually the node firewall still allows 9100 only from the old monitoring IP | all chats |
 | Hosts are not checked | the host exists in the panel but the checker does not see it (e.g. xray-checker failed to load the list) | all chats |
-| reporter / host checks not working | the monitoring itself is broken | all chats |
+| reporter / host checks not working | the monitoring itself is broken. "reporter not responding" is sent by Grafana itself, without buttons: the bot is down at that moment | all chats |
 
 A node disconnecting from the panel is not tracked here: Remnawave sends a webhook for that itself.
 
@@ -63,6 +63,8 @@ Commands (only for `admins`):
 | `/settings` | turn alert groups on or off (nodes and hosts, probes from Russia, blocklists, panels, websites and certificates, exits and proxies, the monitoring itself) and the daily report; how often to remind while it is still broken (30 min – 6 h); quiet hours — messages arrive without sound |
 
 Messages are Telegram rich messages (tables, collapsible blocks, time in the reader's time zone). If the client or Telegram rejects them, the same goes out as a regular message with buttons. Mutes and settings are stored by reporter (`bot.json` in its volume) and survive restarts; Grafana still sees every alert as is.
+
+If Telegram is temporarily unavailable, messages are not lost: the bot keeps retrying until they are delivered and marks a message that arrived late.
 
 The bot needs its own token: it receives buttons via `getUpdates`, and two listeners on one bot steal each other's clicks. The panel's bot or IP Limiter's bot won't do; a bot that only sends (for example, a backup bot) will. `rwmon check` reports if the bot has a webhook set.
 

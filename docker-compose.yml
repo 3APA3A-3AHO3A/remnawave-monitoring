@@ -17,7 +17,7 @@ services:
   # Собирает конфиги Prometheus, Grafana и проверок из config.toml и завершается
   config:
     build: ./reporter
-    image: &reporter-image ghcr.io/3apa3a-3aho3a/rwmon-reporter:3.13.1
+    image: &reporter-image ghcr.io/3apa3a-3aho3a/rwmon-reporter:3.14.0
     container_name: rwmon-config
     command: ["render"]
     restart: "no"
@@ -115,7 +115,7 @@ services:
     # xray-checker v1.3.1 + патчи: Hysteria2 packetSize, повторные попытки, IP выхода
     # и причина сбоя в метриках (см. checker/Dockerfile)
     build: ./checker
-    image: ghcr.io/3apa3a-3aho3a/rwmon-xray-checker:3.13.1
+    image: ghcr.io/3apa3a-3aho3a/rwmon-xray-checker:3.14.0
     container_name: rwmon-checker
     network_mode: host
     restart: unless-stopped

@@ -112,7 +112,7 @@ class Lookup:
     def get(self, ip):
         """(страна, номер AS, организация) или None, если баз ещё нет."""
         country, asn = self._reader('country'), self._reader('asn')
-        if country is None and asn is None:
+        if country is None or asn is None:      # с одной базой «выход не там» был бы ложным
             return None
         if ip not in self.cache:
             c = a = None

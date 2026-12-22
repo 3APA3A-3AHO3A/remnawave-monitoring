@@ -12,8 +12,34 @@ index bf466c8..588d138 100644
  
  	// WireGuard fields (Server/Port hold the peer endpoint).
  	WGPrivateKey    string
+diff --git a/subscription/hysteria_mask_test.go b/subscription/hysteria_mask_test.go
+new file mode 100644
+index 0000000..04f5912
+--- /dev/null
++++ b/subscription/hysteria_mask_test.go
+@@ -0,0 +1,20 @@
++package subscription
++
++import (
++	"net/url"
++	"testing"
++)
++
++// rwmon: packetSize from the fm query must survive for every form of the address.
++func TestHysteriaLinkPacketSize(t *testing.T) {
++	fm := url.QueryEscape(`{"udp":[{"type":"salamander","settings":{"password":"obfs","packetSize":"900-1400"}}]}`)
++	for _, server := range []string{"1.2.3.4", "hy.example.com", "[2001:db8::1]", "[2001:DB8:0:0::1]"} {
++		res, err := NewParser().Parse("hysteria2://secret@" + server + ":443?sni=hy.example.com&obfs=salamander&obfs-password=obfs&fm=" + fm + "#H")
++		if err != nil || len(res.Configs) != 1 {
++			t.Fatalf("%s: %v", server, err)
++		}
++		if got := res.Configs[0].HysteriaObfsPacketSize; got != "900-1400" {
++			t.Errorf("%s: packetSize %q", server, got)
++		}
++	}
++}
 diff --git a/subscription/parser.go b/subscription/parser.go
-index f23afc8..ae033ec 100644
+index f23afc8..b08c1ab 100644
 --- a/subscription/parser.go
 +++ b/subscription/parser.go
 @@ -184,11 +184,13 @@ type libXrayMask struct {
@@ -47,7 +73,7 @@ index f23afc8..ae033ec 100644
 +			// link on the same node, so its finalmask is stored under its own
 +			// key — otherwise the TCP link overwrites it.
 +			if data.FinalMask != "" && (strings.HasPrefix(line, "hysteria2://") || strings.HasPrefix(line, "hy2://")) {
-+				result[hysteriaMaskKey(key)] = &originalLinkData{FinalMask: data.FinalMask}
++				result[hysteriaMaskKey(data.Server, data.Port)] = &originalLinkData{FinalMask: data.FinalMask}
 +			}
  		}
  	}
@@ -75,14 +101,14 @@ index f23afc8..ae033ec 100644
 +	// libXray ignores the "fm" (finalmask) query of hysteria2:// links, so
 +	// Salamander packetSize is lost; take it from the original link.
 +	if pc.Protocol == "hysteria" {
-+		if orig, ok := originalData[hysteriaMaskKey(key)]; ok {
++		if orig, ok := originalData[hysteriaMaskKey(pc.Server, pc.Port)]; ok {
 +			applyHysteriaFinalMask(pc, orig.FinalMask)
 +		}
 +	}
  	if orig, ok := originalData[key]; ok {
  		if pc.Encryption == "" || pc.Encryption == "none" {
  			if orig.Encryption != "" {
-@@ -1548,3 +1566,56 @@ func (p *Parser) parseSingleConfigFile(data []byte, startIndex int) ([]*models.P
+@@ -1548,3 +1566,60 @@ func (p *Parser) parseSingleConfigFile(data []byte, startIndex int) ([]*models.P
  
  	return nil, fmt.Errorf("unsupported config format")
  }
@@ -136,8 +162,12 @@ index f23afc8..ae033ec 100644
 +	}
 +}
 +
-+func hysteriaMaskKey(hostPort string) string {
-+	return "hysteria2|" + hostPort
++// hysteriaMaskKey: IPv6 is normalized, because libXray rewrites it and adds brackets.
++func hysteriaMaskKey(server string, port int) string {
++	if ip := net.ParseIP(strings.Trim(server, "[]")); ip != nil {
++		server = ip.String()
++	}
++	return fmt.Sprintf("hysteria2|%s:%d", server, port)
 +}
 diff --git a/xray/config.go b/xray/config.go
 index 6b3f404..182d440 100644

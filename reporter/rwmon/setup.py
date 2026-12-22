@@ -323,6 +323,9 @@ def ask_telegram():
             say(f'  ✗ Не удалось написать в этот чат: {str(e)[:200]}')
             continue
         if yes('Отправил туда проверочное сообщение. Пришло?'):
+            if not admin:
+                say('  ! Кто пишет, я не узнал, поэтому сообщения будут без кнопок. Чтобы кнопки появились,')
+                say('    добавьте в config.toml блок [bot] со своим ID в admins (пример — в config.full.example.toml).')
             return {'token': token, 'chat': chat, 'topic': topic, 'admin': admin}
 
 
