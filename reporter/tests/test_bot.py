@@ -170,6 +170,52 @@ class BotTest(unittest.TestCase):
             b.on_alert(payload(alert()))
             self.assertEqual((len(b.fake.sent), len(b.state['pending'])), (1, left), err)
 
+    def test_broken_message_does_not_stop_the_queue(self):
+        b = self.make()
+        good = b.render_alert
+
+        def broken(gid, late=False):
+            if len(b.state['msgs']) == 1:
+                raise KeyError('x')
+            return good(gid, late)
+        b.render_alert = broken
+        b.on_alert(payload(alert()))
+        b.on_alert(payload(alert(status='resolved')))
+        self.assertEqual((len(b.fake.sent), b.state['pending']), (4, []))
+        self.assertIn('🔴', b.fake.sent[0][1]['rich_message']['html'])       # имя алерта всё равно видно
+
+    def test_unclear_failures_are_limited(self):
+        for text, forever in (('telegram/x → нет ответа: timed out', False),
+                              ('telegram/x → нет ответа: <urlopen error timed out>', True),
+                              ('telegram/x → HTTP 502: ', True), ('telegram/x → HTTP 429: ', True)):
+            b = self.make()
+
+            def call(method, params, timeout=30):
+                raise ApiError(text)
+            b.api.call = call
+            b.on_alert(payload(alert()))
+            for _ in range(5):                  # внеочередные попытки не считаются
+                b.flush()
+            self.assertEqual(len(b.state['pending']), 2, text)
+            for _ in range(bot.MAX_TRIES):
+                for p in b.state['pending']:
+                    p['tried'] = 0
+                b.flush()
+            self.assertEqual(len(b.state['pending']), 2 if forever else 0, text)
+
+    def test_muted_while_waiting_is_silent(self):
+        b = self.make()
+        good = b.api.call
+
+        def call(method, params, timeout=30):
+            raise ApiError('telegram/x → HTTP 502: ')
+        b.api.call = call
+        b.on_alert(payload(alert()))
+        b.mute(next(iter(b.state['msgs'])), 60, 'A')
+        b.api.call = good
+        b.flush()
+        self.assertTrue(all(p.get('disable_notification') for _, p in b.fake.sent if 'chat_id' in p))
+
     def test_full_disk_does_not_lose_alerts(self):
         b = self.make()
         b.path = '/proc/no-such/bot.json'

@@ -155,6 +155,17 @@ class EntryTest(unittest.TestCase):
         p.status['A'] = 0
         self.assertEqual(exporter.nl_results(p, state)[1], set())
 
+    def test_failed_history_keeps_current_results(self):
+        p, state = self.Prom({'A': 0}, ['A']), {}
+        good = p.query
+
+        def query(expr, at=None):
+            if 'max_over_time' in expr:
+                raise clients.ApiError('таймаут')
+            return good(expr, at)
+        p.query = query
+        self.assertEqual(exporter.nl_results(p, state), ({('entry', 'A'): 0}, set()))
+
 
 class NodeAddressTest(unittest.TestCase):
     panel = SimpleNamespace(id='main', title='Main', node_address={'Panel': '9.9.9.9'}, exclude_nodes=set())

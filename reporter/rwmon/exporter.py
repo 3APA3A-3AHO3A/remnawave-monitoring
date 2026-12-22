@@ -599,6 +599,11 @@ def nl_results(prom, state):
     try:
         now = {(m.get('check'), m.get('name')): int(v) for m, v in
                prom.query('max by (check, name) (xray_proxy_status{check=~"xray|entry"})')}
+    except Exception as e:
+        _warn(state, 'nl-results', f'результаты проверок из Prometheus: {e}')
+        return None, set()
+    state.pop('nl-results', None)
+    try:
         down = {name for (check, name), v in now.items() if check == 'entry' and v == 0}
         cached = state.get('entry-never')
         if down and (not cached or not down <= cached[0] or time.time() - cached[1] > 3600):
@@ -607,12 +612,11 @@ def nl_results(prom, state):
             cached = state['entry-never'] = (down, time.time(), never)
         if cached:                   # открылся — значит, доступен
             cached[2].difference_update(name for (check, name), v in now.items() if check == 'entry' and v)
-        never = cached[2] & down if down else set()
-    except Exception as e:
-        _warn(state, 'nl-results', f'результаты проверок из Prometheus: {e}')
-        return None, set()
-    state.pop('nl-results', None)
-    return now, never
+        state.pop('nl-never', None)
+    except Exception as e:           # текущие результаты важнее: остаёмся с прошлым ответом
+        _warn(state, 'nl-never', f'история входов из Prometheus: {e}')
+        cached = state.get('entry-never')
+    return now, cached[2] & down if cached else set()
 
 
 def state_lines(hosts, fresh, nl, never, lines, urgent=None):

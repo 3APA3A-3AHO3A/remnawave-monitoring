@@ -624,8 +624,10 @@ def rules(cfg):
               'Сайт не открывается из РФ', 'Сайт снова открывается из РФ',
               'Ни одна проба из РФ не может открыть страницу.', 'all'),
         _rule('rwmon-site-cert', 'Сертификат скоро истекает',
-              # last_over_time: пока сайт не отвечает или reporter перезапускается, срок прежний
-              '((last_over_time(rwmon_site_cert_expiry_timestamp_seconds[1d]) - time()) / 86400) < 14', '1h',
+              # last_over_time: пока сайт не отвечает или reporter перезапускается, срок прежний;
+              # сайт, убранный из config.toml, через час из алерта уходит
+              '((last_over_time(rwmon_site_cert_expiry_timestamp_seconds[1d]) - time()) / 86400) < 14 '
+              'and on (site) last_over_time(rwmon_site_up[1h])', '1h',
               'Сертификат истекает меньше чем через 14 дней', 'Сертификат обновлён',
               'Проверьте автопродление сертификата (certbot / acme.sh).', 'all', severity='warning',
               labels={'repeat': 'daily'}, any_value=True,

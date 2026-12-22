@@ -10,6 +10,7 @@ Grafana отдаёт алерты сюда (webhook на reporter), бот ра�
 не попадает в чат; Grafana продолжает его видеть.
 """
 import json
+import re
 import secrets
 import threading
 import time
@@ -31,7 +32,9 @@ COMMANDS = [('status', 'Что сейчас с серверами'), ('mutes', '
             ('settings', 'Настройки уведомлений'), ('work', 'Режим работ: алерты без звука на 1 час')]
 WORK_MINUTES = 60                  # режим работ — на час, продлевается кнопкой
 KEEP_WORK = 7 * 86400              # сколько помнить окна работ (для сводки)
-RESEND_EVERY = 30                  # Telegram недоступен — пробуем снова через столько секунд
+RESEND_EVERY = 30                  # Telegram недоступен — пробуем снова через столько секунд,
+RESEND_MAX = 300                   # дальше реже, но не реже этого
+MAX_TRIES = 10                     # столько раз, если неясно, не дошло ли сообщение (защита от повторов в чате)
 LATE = 180                         # опоздало больше — помечаем в сообщении
 RESTART_UID = 'rwmon-panel-restart'
 
@@ -40,6 +43,12 @@ def refused(e):
     """Telegram ответил, что в этот чат сообщение не попадёт (чата нет, бота убрали, текст
     не подошёл): повторять бесполезно. Остальное — временное."""
     return isinstance(e, ApiError) and any(f'HTTP {c}:' in str(e) for c in (400, 403, 404))
+
+
+def offline(e):
+    """Сообщение точно не дошло, и дело не в нём: нет связи, лимит, сбой Telegram, токен."""
+    text = str(e)
+    return isinstance(e, ApiError) and ('urlopen error' in text or bool(re.search(r'HTTP (401|429|5\d\d):', text)))
 
 
 def _mute_label(minutes):
@@ -300,13 +309,17 @@ class Bot:
                     if msg is None:
                         self.state['pending'].remove(p)
                         continue
-                    if time.time() - msg['at'] > LATE:
-                        msg['late'] = True
-                    body, rows = self.render_alert(p['gid'])
+                    try:
+                        body, rows = self.render_alert(p['gid'], time.time() - msg['at'] > LATE)
+                    except Exception as e:      # одно сломанное сообщение не должно держать остальные
+                        log('bot', f'сообщение не оформилось, отправляю коротко: {e!r}')
+                        body, rows = self._short_alert(msg), []
+                    silent = msg.get('silent', False) or (      # заглушили, пока сообщение ждало
+                        bool(msg['firing']) and all(self.muted(a) for a in msg['firing']))
                 try:
-                    mid, mode = self.api.send(p['chat'], p['topic'], body, rows, msg.get('silent', False))
+                    mid, mode = self.api.send(p['chat'], p['topic'], body, rows, silent)
                 except Exception as e:
-                    if not refused(e):
+                    if not refused(e) and self._try_again(p, e):
                         log('bot', f'не отправилось в чат {p["chat"]}, повторю: {e}')
                         stuck.add((p['chat'], p['topic']))
                         continue
@@ -319,8 +332,22 @@ class Bot:
                         self.state['pending'].remove(p)
                     self.save()
 
+    @staticmethod
+    def _short_alert(msg):
+        names = {str((a.get('labels') or {}).get('alertname', '')) for a in msg['firing'] or msg['resolved']}
+        return f'<p>{"🔴" if msg["firing"] else "🟢"} {esc(", ".join(sorted(names)))}</p>'
+
+    @staticmethod
+    def _try_again(p, e):
+        """Повторять ли. Если Telegram мог сообщение принять (обрыв после отправки, странный ответ),
+        число попыток ограничено: иначе в чат падали бы копии без конца."""
+        if not offline(e) and time.time() - p.get('tried', 0) >= RESEND_EVERY - 5:   # внеочередные не считаем
+            p['tried'] = time.time()
+            p['tries'] = p.get('tries', 0) + 1
+        return p.get('tries', 0) < MAX_TRIES
+
     def send_forever(self):
-        left = bool(self.state['pending'])
+        left, pause = bool(self.state['pending']), RESEND_EVERY
         while True:
             if not left:
                 self.wake.wait()
@@ -331,20 +358,23 @@ class Bot:
                 log('bot', f'ошибка отправки: {e!r}')
                 left = True
             if left:
-                self.wake.wait(RESEND_EVERY)
+                self.wake.wait(pause)
+                pause = min(pause * 2, RESEND_MAX)
+            else:
+                pause = RESEND_EVERY
 
     def _grafana_url(self, alerts):
         url = (alerts[0].get('generatorURL') or '') if alerts else ''
         return url if url.startswith('https://') and '://localhost' not in url else ''
 
-    def render_alert(self, gid):
+    def render_alert(self, gid, late=False):
         msg = self.state['msgs'][gid]
         if msg.get('updated'):
             titles = {p.id: p.title for p in self.cfg.panels}
             return ''.join(f'<p>🔄 Панель {esc(titles.get(pid, pid))} обновлена до {esc(v)} — перезапуск ожидаемый</p>'
                            for pid, v in msg['updated'].items()), []
         body = F.alert_body(msg['firing'], msg['resolved'], self.cfg.multi)
-        if msg.get('late'):
+        if late:
             body = (f'<p>⏳ <i>Сообщение от {F.tg_time(msg["at"], "t")}: '
                     'раньше Telegram был недоступен</i></p>') + body
         if msg.get('work'):

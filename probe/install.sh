@@ -89,10 +89,16 @@ ENV
 
 # порты Xray проверок не должны достаться исходящим соединениям
 RESERVED="$XRAY_PORT-$((XRAY_PORT + 999))"
-if ! grep -qs "$RESERVED" /etc/sysctl.d/90-rwmon-probe.conf; then
-  OTHER="$(cat /proc/sys/net/ipv4/ip_local_reserved_ports 2>/dev/null || true)"   # закреплённые другими
-  echo "net.ipv4.ip_local_reserved_ports = ${OTHER:+$OTHER,}$RESERVED" > /etc/sysctl.d/90-rwmon-probe.conf
-  sysctl -q -p /etc/sysctl.d/90-rwmon-probe.conf
+# Действует последний файл по алфавиту, поэтому «zz» и вместе с портами, закреплёнными в других файлах.
+OTHER="$(cat /proc/sys/net/ipv4/ip_local_reserved_ports 2>/dev/null || true)"
+if ! echo "$OTHER" | tr ',' '\n' | grep -qx "$RESERVED" || [ -f /etc/sysctl.d/90-rwmon-probe.conf ]; then
+  rm -f /etc/sysctl.d/90-rwmon-probe.conf      # прежнее имя: его перекрывали файлы 99-*
+  OTHER="$({ echo "$OTHER"; sed -n 's/^ *net.ipv4.ip_local_reserved_ports *= *//p' \
+    /etc/sysctl.d/*.conf /etc/sysctl.conf 2>/dev/null; } | tr -d ' ' | tr ',' '\n' | grep -vx "$RESERVED" |
+    sort -un | paste -sd, -)"
+  FILE=/etc/sysctl.d/zz-rwmon-probe.conf
+  echo "net.ipv4.ip_local_reserved_ports = ${OTHER:+$OTHER,}$RESERVED" > "$FILE"
+  sysctl -q -p "$FILE"
   echo "порты проверок $RESERVED закреплены"
 fi
 
