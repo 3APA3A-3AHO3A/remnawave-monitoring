@@ -1,0 +1,220 @@
+diff --git a/models/proxy_config.go b/models/proxy_config.go
+index 588d138..7bed820 100644
+--- a/models/proxy_config.go
++++ b/models/proxy_config.go
+@@ -66,6 +66,9 @@ type ProxyConfig struct {
+ 	// Salamander packetSize ("900-1400"): xray-core then uses the Gecko
+ 	// framing, which is not wire-compatible with plain Salamander.
+ 	HysteriaObfsPacketSize string
++	// QUIC keepAlivePeriod in seconds (0 = not set). Without it the server drops
++	// the connection after its maxIdleTimeout of silence.
++	HysteriaKeepAlive int64
+ 
+ 	// WireGuard fields (Server/Port hold the peer endpoint).
+ 	WGPrivateKey    string
+diff --git a/subscription/keepalive_test.go b/subscription/keepalive_test.go
+new file mode 100644
+index 0000000..01b8e50
+--- /dev/null
++++ b/subscription/keepalive_test.go
+@@ -0,0 +1,83 @@
++package subscription
++
++import (
++	"encoding/json"
++	"fmt"
++	"net/url"
++	"testing"
++
++	"xray-checker/xray"
++)
++
++// rwmon: keepAlivePeriod of a Hysteria host must reach the Xray config, otherwise the
++// server drops the checker's connection after a few seconds of silence (its
++// maxIdleTimeout) while real clients stay connected.
++func TestHysteriaKeepAliveReachesXrayConfig(t *testing.T) {
++	fm := func(quic string) string {
++		return `{"quicParams":{` + quic + `},"udp":[{"type":"salamander","settings":{"password":"obfs"}}]}`
++	}
++	for _, src := range []struct {
++		name string
++		sub  func(string) string
++	}{
++		{"xray json", func(quic string) string {
++			return fmt.Sprintf(`[{"remarks":"Hysteria","outbounds":[
++{"protocol":"hysteria","tag":"proxy","settings":{"version":2,"address":"1.2.3.4","port":443,"auth":"secret"},
++ "streamSettings":{"network":"hysteria","security":"tls","tlsSettings":{"serverName":"hy.example.com"},
++  "hysteriaSettings":{"version":2,"auth":"secret"},"finalmask":%s}}]}]`, fm(quic))
++		}},
++		{"link", func(quic string) string {
++			return "hysteria2://secret@1.2.3.4:443?sni=hy.example.com&obfs=salamander&obfs-password=obfs&fm=" +
++				url.QueryEscape(fm(quic)) + "#Hysteria"
++		}},
++	} {
++		for quic, want := range map[string]int64{
++			`"keepAlivePeriod":4`: 4,
++			``:                    0,
++			// xray-core rejects the whole config on such values
++			`"keepAlivePeriod":1`:   0,
++			`"keepAlivePeriod":600`: 0,
++		} {
++			t.Run(src.name+" "+quic, func(t *testing.T) {
++				proxies := parseSub(t, src.sub(quic))
++				if proxies[0].HysteriaKeepAlive != want {
++					t.Fatalf("HysteriaKeepAlive = %d, want %d", proxies[0].HysteriaKeepAlive, want)
++				}
++				xray.PrepareProxyConfigs(proxies)
++				raw, err := xray.NewConfigGenerator().GenerateConfig(proxies, 10000, "none")
++				if err != nil {
++					t.Fatal(err)
++				}
++				var cfg struct {
++					Outbounds []struct {
++						Protocol       string `json:"protocol"`
++						StreamSettings struct {
++							FinalMask struct {
++								QuicParams struct {
++									KeepAlive int64 `json:"keepAlivePeriod"`
++								} `json:"quicParams"`
++								Udp []struct {
++									Type string `json:"type"`
++								} `json:"udp"`
++							} `json:"finalmask"`
++						} `json:"streamSettings"`
++					} `json:"outbounds"`
++				}
++				if err := json.Unmarshal(raw, &cfg); err != nil {
++					t.Fatal(err)
++				}
++				for _, o := range cfg.Outbounds {
++					if o.Protocol != "hysteria" {
++						continue
++					}
++					m := o.StreamSettings.FinalMask
++					if m.QuicParams.KeepAlive != want || len(m.Udp) != 1 || m.Udp[0].Type != "salamander" {
++						t.Fatalf("finalmask in the Xray config: %+v, want keepAlivePeriod %d and salamander", m, want)
++					}
++					return
++				}
++				t.Fatal("no hysteria outbound")
++			})
++		}
++	}
++}
+diff --git a/subscription/parser.go b/subscription/parser.go
+index 7e7758e..6efc6c5 100644
+--- a/subscription/parser.go
++++ b/subscription/parser.go
+@@ -179,6 +179,7 @@ type libXrayQuicParams struct {
+ 	BrutalUp   string         `json:"brutalUp"`
+ 	BrutalDown string         `json:"brutalDown"`
+ 	UdpHop     *libXrayUdpHop `json:"udpHop"`
++	KeepAlive  int64          `json:"keepAlivePeriod"`
+ }
+ 
+ type libXrayUdpHop struct {
+@@ -1406,6 +1407,7 @@ func (p *Parser) convertOutbound(raw json.RawMessage, index int, originalData ma
+ 				qp := finalMask.QuicParams
+ 				pc.HysteriaUp = qp.BrutalUp
+ 				pc.HysteriaDown = qp.BrutalDown
++				pc.HysteriaKeepAlive = quicKeepAlive(qp.KeepAlive)
+ 				if qp.UdpHop != nil {
+ 					if qp.UdpHop.PortList != nil {
+ 						var ports string
+@@ -1600,18 +1602,34 @@ func rangeString(raw json.RawMessage) string {
+ 	return s
+ }
+ 
+-// applyHysteriaFinalMask reads Salamander settings from the "fm" link query.
++// quicKeepAlive keeps only values xray-core accepts (2-60 seconds): anything else
++// would make it reject the whole config and bring every proxy down.
++func quicKeepAlive(seconds int64) int64 {
++	if seconds < 2 || seconds > 60 {
++		return 0
++	}
++	return seconds
++}
++
++// applyHysteriaFinalMask reads Salamander settings and the QUIC keepAlivePeriod
++// from the "fm" link query.
+ func applyHysteriaFinalMask(pc *models.ProxyConfig, fm string) {
+ 	var mask struct {
+ 		Udp []struct {
+ 			Type     string          `json:"type"`
+ 			Settings json.RawMessage `json:"settings"`
+ 		} `json:"udp"`
++		QuicParams struct {
++			KeepAlive int64 `json:"keepAlivePeriod"`
++		} `json:"quicParams"`
+ 	}
+ 	if err := json.Unmarshal([]byte(fm), &mask); err != nil {
+ 		logger.Debug("Failed to parse hysteria finalmask: %v", err)
+ 		return
+ 	}
++	if ka := quicKeepAlive(mask.QuicParams.KeepAlive); ka > 0 {
++		pc.HysteriaKeepAlive = ka
++	}
+ 	for _, m := range mask.Udp {
+ 		if m.Type != "salamander" || len(m.Settings) == 0 {
+ 			continue
+diff --git a/xray/config.go b/xray/config.go
+index 182d440..16d744f 100644
+--- a/xray/config.go
++++ b/xray/config.go
+@@ -470,9 +470,11 @@ func (g *ConfigGenerator) generateStreamSettings(proxy *models.ProxyConfig) map[
+ 		// Congestion/bandwidth control (brutal up/down) is intentionally NOT emitted:
+ 		// it is irrelevant for a connectivity check, and an out-of-range value (e.g. a
+ 		// bare "100" parsed as 100 bytes/s, below xray-core's 65536 minimum) would make
+-		// xray-core reject the *entire* config and bring every proxy down. Only obfs and
+-		// port-hopping affect whether the proxy is reachable, so only those are kept.
++		// xray-core reject the *entire* config and bring every proxy down. Only obfs,
++		// port-hopping and keepAlivePeriod affect whether the connection works, so only
++		// those are kept.
+ 		var finalMask map[string]interface{}
++		quicParams := map[string]interface{}{}
+ 
+ 		// Port-hopping (matches libXray output: finalmask.quicParams.udpHop.ports)
+ 		if proxy.HysteriaPorts != "" {
+@@ -484,11 +486,13 @@ func (g *ConfigGenerator) generateStreamSettings(proxy *models.ProxyConfig) map[
+ 				// integer (or a "min-max" string) — NOT an object.
+ 				udpHop["interval"] = proxy.HysteriaHopInterval
+ 			}
+-			finalMask = map[string]interface{}{
+-				"quicParams": map[string]interface{}{
+-					"udpHop": udpHop,
+-				},
+-			}
++			quicParams["udpHop"] = udpHop
++		}
++		if proxy.HysteriaKeepAlive > 0 {
++			quicParams["keepAlivePeriod"] = proxy.HysteriaKeepAlive
++		}
++		if len(quicParams) > 0 {
++			finalMask = map[string]interface{}{"quicParams": quicParams}
+ 		}
+ 
+ 		// Salamander obfuscation (matches libXray output: finalmask.udp[].salamander)
+diff --git a/xray/config_test.go b/xray/config_test.go
+index 3a3e8d1..6112ab1 100644
+--- a/xray/config_test.go
++++ b/xray/config_test.go
+@@ -110,6 +110,7 @@ func TestGenerateHysteriaConfigWithObfsAndPortHopping(t *testing.T) {
+ 		HysteriaObfsPassword: "obfs-pass",
+ 		HysteriaPorts:        "20000-50000",
+ 		HysteriaHopInterval:  30,
++		HysteriaKeepAlive:    4,
+ 		Index:                0,
+ 	}
+ 
+diff --git a/xray/utils_test.go b/xray/utils_test.go
+index e01bc7f..ea9d4db 100644
+--- a/xray/utils_test.go
++++ b/xray/utils_test.go
+@@ -114,6 +114,7 @@ func TestIsConfigsEqual_DetectsTransportAndMaskChanges(t *testing.T) {
+ 		"finalmask packetSize removed": func(p *models.ProxyConfig) { p.HysteriaObfsPacketSize = "" },
+ 		"finalmask packetSize changed": func(p *models.ProxyConfig) { p.HysteriaObfsPacketSize = "1200" },
+ 		"salamander password":          func(p *models.ProxyConfig) { p.HysteriaObfsPassword = "other" },
++		"keepAlivePeriod":              func(p *models.ProxyConfig) { p.HysteriaKeepAlive = 4 },
+ 		"port hopping":                 func(p *models.ProxyConfig) { p.HysteriaPorts = "20000-30000" },
+ 		"sni":                          func(p *models.ProxyConfig) { p.SNI = "other.example.com" },
+ 		"path":                         func(p *models.ProxyConfig) { p.Path = "/x" },

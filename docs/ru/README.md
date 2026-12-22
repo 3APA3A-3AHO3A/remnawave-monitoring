@@ -20,8 +20,9 @@ flowchart LR
 Всё запускается одним `docker compose` и слушает только `127.0.0.1`: контейнер `config` собирает конфиги Prometheus, Grafana и проверок из `config.toml`, Grafana открывается наружу через nginx. Наружу открыт только порт для проб из РФ (9116, HTTPS с паролем пробы) — если пробы есть. Пробы ставятся отдельно, папка `probe/`.
 
 - Все данные о панелях `reporter` берёт через API по токену. Поэтому для второй панели не нужен ни отдельный домен, ни доступ к её `/metrics`.
-- Проверки хостов делает [xray-checker](https://github.com/kutovoys/xray-checker). Его образ — это v1.3.1 с пятью небольшими патчами (см. [`checker/Dockerfile`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/checker/Dockerfile)):
+- Проверки хостов делает [xray-checker](https://github.com/kutovoys/xray-checker). Его образ — это v1.3.1 с шестью небольшими патчами (см. [`checker/Dockerfile`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/checker/Dockerfile)):
   - поддержка Hysteria2 с Salamander `packetSize`;
+  - `keepAlivePeriod` у Hysteria2: проверка поддерживает соединение так же, как клиент, и оно не рвётся после паузы;
   - повторные попытки: одна случайная неудача (например, обрыв соединения WARP) не считается сбоем;
   - любое изменение хоста в панели подхватывается само, без перезапуска: переименование, а также транспорт и маскировка (finalmask — salamander `packetSize`, port hopping; sni, path, xhttp extra). xray-checker сравнивает новую подписку со старой по всему конфигу хоста, а не только по адресу, порту и UUID. На сервере мониторинга — в пределах ~15 минут (reporter обновляет список хостов раз в 10 минут, xray-checker перечитывает его раз в 5), быстрее, чем срабатывает алерт «Хосты не проверяются» (20 минут); на пробах из РФ — в течение пары минут;
   - IP выхода и причина сбоя в метриках (`xray_proxy_exit_ip`, `xray_proxy_error_code`): по IP видно, что запрос ушёл напрямую, мимо WARP или Psiphon, а причина (таймаут, обрыв, отказ, TLS, DNS) попадает в сообщение алерта;
