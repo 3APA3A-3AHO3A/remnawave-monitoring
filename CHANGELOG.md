@@ -79,19 +79,19 @@
 - «Нода перегружена»: ожидание 2 минуты вместо `node_overload_minutes` — среднее за окно уже сглаживает всплески.
 - Новые алерты по node_exporter: «На ноде кончается память» (MemAvailable < 15% две минуты), «Память на ноде быстро тает» (по тренду кончится за полчаса или Xray вырос на 500 МБ за 15 минут), «OOM killer на ноде», «Всплеск TCP-соединений на ноде» (в 2 раза больше пика прошлых суток и не меньше 5000, или conntrack > 80%). Пороги — `[alerts] node_mem_available_min`, `xray_rss_growth_mb`, `tcp_spike_min`, `tcp_spike_ratio`.
 - «Xray на ноде перезапускается» (по API панели, без node_exporter): два перезапуска за 30 минут или один при нехватке памяти.
-- Prometheus хранит `node_sockstat_TCP_*`, `node_netstat_Tcp_CurrEstab`, `node_vmstat_oom_kill` и `rwmon_xray_*` (RSS и время запуска Xray — cron `rwmon-egress` из fixerror-node). Дашборд: графики «TCP-сокеты» и «Память Xray» в блоке серверов нод.
+- Prometheus хранит `node_sockstat_TCP_*`, `node_netstat_Tcp_CurrEstab`, `node_vmstat_oom_kill` и `rwmon_xray_*` (RSS и время запуска Xray — cron `rwmon-egress` из remnawave-node-setup). Дашборд: графики «TCP-сокеты» и «Память Xray» в блоке серверов нод.
 
-**Обновление:** `cd /opt/remnawave/monitoring && git pull && ./apply.sh`; на нодах — fixerror-node, меню 2 → 31 (память Xray; без этого не работает только её часть алерта «Память быстро тает»).
+**Обновление:** `cd /opt/remnawave/monitoring && git pull && ./apply.sh`; на нодах — remnawave-node-setup, меню 2 → 31 (память Xray; без этого не работает только её часть алерта «Память быстро тает»).
 
 ## 3.5.0 — 2026-12-08
 **Выходы и прокси: каждый выход проверяется сам по себе**
-- Выходы на нодах — WARP (интерфейс `warp`), warp-cli (SOCKS 6000), Psiphon (SOCKS 1080): cron `rwmon-egress` из fixerror-node (меню 2 → 31) раз в минуту ходит через каждый в Cloudflare trace и отдаёт результат через node_exporter. Алерты «Выход не работает на ноде» и «WARP выходит не через Cloudflare». Раньше выходы были видны только через `[[check]]`, и то лишь тот, куда ведёт правило: например, «Psiphon» на деле проверял удалённый прокси.
+- Выходы на нодах — WARP (интерфейс `warp`), warp-cli (SOCKS 6000), Psiphon (SOCKS 1080): cron `rwmon-egress` из remnawave-node-setup (меню 2 → 31) раз в минуту ходит через каждый в Cloudflare trace и отдаёт результат через node_exporter. Алерты «Выход не работает на ноде» и «WARP выходит не через Cloudflare». Раньше выходы были видны только через `[[check]]`, и то лишь тот, куда ведёт правило: например, «Psiphon» на деле проверял удалённый прокси.
 - Удалённые SOCKS/HTTP-аутбаунды (proxy-us, proxy-eu…) reporter находит в собранных конфигах профилей и проверяет сам, с логином нод. Алерт «Прокси не отвечает» с причиной: таймаут, отказ, неверный логин. Новое право токена: Config Profiles → Get computed config profile by uuid. Выключить — `[proxies] enabled = false`.
 - Алерт «Нода не отдаёт метрики»: node_exporter ноды 10 минут не отвечает. Раньше после смены IP панели ноды могли молчать часами, и никто об этом не узнавал.
 - Пороги «Нода перегружена» — в `[alerts]`: `node_load`, `node_memory`, `node_overload_minutes` (по умолчанию как раньше: 0.9, 0.9, 15 минут).
 - Дашборд: блок «Выходы и прокси». В `/settings` бота — группа «Выходы и прокси».
 
-**Обновление:** `cd /opt/remnawave/monitoring && git pull && ./apply.sh`; право токена Get computed config profile by uuid в обеих панелях; на нодах — fixerror-node, меню 2 → 31.
+**Обновление:** `cd /opt/remnawave/monitoring && git pull && ./apply.sh`; право токена Get computed config profile by uuid в обеих панелях; на нодах — remnawave-node-setup, меню 2 → 31.
 
 ## 3.4.2 — 2026-12-02
 **Исправление: изменение транспорта и маскировки хоста — без перезапуска checker**
@@ -132,10 +132,10 @@
 - Режим работ в боте (`/work`): на час алерты тихие и с пометкой, в сводке окна работ отмечены.
 - Перезапуск панели после обновления (сменилась версия) — тихая строка «Панель обновлена до …»; перезапуск без обновления — алерт со звуком, как раньше.
 - Много сбоев одного вида — число в заголовке («Psiphon не работает — 15»).
-- Новый алерт «Geo-базы не обновляются» (с `[node_exporter]` и cron `rwmon-geodata` из fixerror-node); с нод собираются ещё `node_reboot_required` и возраст geo-баз.
+- Новый алерт «Geo-базы не обновляются» (с `[node_exporter]` и cron `rwmon-geodata` из remnawave-node-setup); с нод собираются ещё `node_reboot_required` и возраст geo-баз.
 - Дашборд: хосты и история сразу под верхним рядом, сайты и блокировки — ниже графиков, у нод колонка «перегр.» (минуты перегрузки за период), «Каждая нода отдельно» свёрнута — дашборд открывается быстрее.
 
-**Обновление:** `cd /opt/remnawave/monitoring && git pull && ./apply.sh`. Возраст geo-баз — после установки cron на нодах (fixerror-node, пункт меню 25, или файл `/etc/cron.d/rwmon-geodata`).
+**Обновление:** `cd /opt/remnawave/monitoring && git pull && ./apply.sh`. Возраст geo-баз — после установки cron на нодах (remnawave-node-setup, пункт меню 25, или файл `/etc/cron.d/rwmon-geodata`).
 
 ## 3.2.0 — 2026-11-26
 **Сканеры: вне очереди при сбое и понятная таблица**

@@ -794,7 +794,7 @@ def build(checks=None, servers=False, probes=(), scanners=False, gemini=False):
             timeseries('Память Xray', {'h': 8, 'w': 12, 'x': 12, 'y': y + 29},
                        [node_ts(srv('rwmon_xray_rss_bytes'), 'A')], 'bytes', legend='table',
                        placement='right', fill=0,
-                       desc='RSS процесса Xray на ноде (cron rwmon-egress из fixerror-node). Пусто — на ноде '
+                       desc='RSS процесса Xray на ноде (cron rwmon-egress из remnawave-node-setup). Пусто — на ноде '
                             'старая версия cron.'),
         ]
         legend_right(graphs)
@@ -836,7 +836,7 @@ def build(checks=None, servers=False, probes=(), scanners=False, gemini=False):
             by_name('Cloudflare', mappings=warp_map, **status_col),
             by_name('Время', unit='s', decimals=2, custom__width=80, custom__align='right'),
             by_name('Страна', custom__width=70, custom__align='center'),
-        ], desc='Cron rwmon-egress на каждой ноде (fixerror-node, меню 2 → 31) раз в минуту открывает '
+        ], desc='Cron rwmon-egress на каждой ноде (remnawave-node-setup, меню 2 → 31) раз в минуту открывает '
                 'Cloudflare trace через каждый выход Xray, который есть на ноде: интерфейс warp, SOCKS '
                 'warp-cli (6000), SOCKS Psiphon (1080) и напрямую (direct). Cloudflare: warp=on — трафик '
                 'действительно идёт через WARP. Нет строк по ноде — cron не установлен.',
