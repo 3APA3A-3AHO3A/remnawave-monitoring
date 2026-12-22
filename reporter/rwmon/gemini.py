@@ -40,6 +40,8 @@ UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
 
 PAGE_TIMEOUT = 30
 ANSWER_TIMEOUT = 120        # Gemini иногда думает больше минуты
+BUSY_HOST = 'www.gstatic.com'
+BUSY_EVERY = 3
 MAX_BODY = 8 * 1048576
 RECHECK = 300               # после неудачи — повтор через 5 минут, не дожидаясь interval
 REFUSALS = 2                # отказов Google подряд до алерта
@@ -119,6 +121,38 @@ def request(port, method, path, jar, body=None, headers=None, timeout=PAGE_TIMEO
         conn.close()
 
 
+class Busy:
+    """Пока Gemini думает, по соединению не идёт ни байта, а Hysteria (QUIC) рвёт молчащее
+    соединение секунд через десять. У клиента рядом всегда есть другой трафик — здесь его
+    заменяет пустой запрос раз в BUSY_EVERY секунд через тот же хост."""
+
+    def __init__(self, port):
+        self.port, self.stop = port, threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        conn = None
+        while not self.stop.wait(BUSY_EVERY):
+            try:
+                if conn is None:
+                    conn = http.client.HTTPSConnection(BUSY_HOST, timeout=10)
+                    conn.sock = tunnel(self.port, BUSY_HOST, 10)
+                conn.request('GET', '/generate_204', headers={'User-Agent': UA})
+                conn.getresponse().read()
+            except (OSError, http.client.HTTPException):    # не вышло — ответ Gemini покажет сам
+                if conn is not None:
+                    conn.close()
+                conn = None
+        if conn is not None:
+            conn.close()
+
+    def __enter__(self):
+        self.thread.start()
+
+    def __exit__(self, *exc):
+        self.stop.set()
+
+
 def verdict(status, location, text):
     """Ответ на сообщение → (итог, место выхода). 1060 решает первым: длинный ответ может
     начаться с кадра, который ещё не реплика."""
@@ -132,7 +166,7 @@ def verdict(status, location, text):
     return UNKNOWN, ''
 
 
-def ask(port, send=request):
+def ask(port, send=request, busy=Busy):
     """(итог, место) — одна проверка через SOCKS-порт хоста."""
     jar = {}
     try:
@@ -146,9 +180,11 @@ def ask(port, send=request):
         query = urllib.parse.urlencode({'bl': bl[1], 'f.sid': sid[1], 'hl': 'en',
                                         '_reqid': random.randint(100000, 999999), 'rt': 'c'})
         body = urllib.parse.urlencode({'f.req': json.dumps([None, json.dumps([['hi'], None, None])])})
-        return verdict(*send(port, 'POST', f'{SEND}?{query}', jar, body, {
-            'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8', 'Origin': f'https://{HOST}',
-            'Referer': f'https://{HOST}/', 'X-Same-Domain': '1'}, timeout=ANSWER_TIMEOUT))
+        with busy(port):
+            answer = send(port, 'POST', f'{SEND}?{query}', jar, body, {
+                'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8', 'Origin': f'https://{HOST}',
+                'Referer': f'https://{HOST}/', 'X-Same-Domain': '1'}, timeout=ANSWER_TIMEOUT)
+        return verdict(*answer)
     except (OSError, http.client.HTTPException, zlib.error):
         return NO_ANSWER, ''
 
