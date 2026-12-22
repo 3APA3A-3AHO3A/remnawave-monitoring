@@ -2,7 +2,7 @@
 
 You need:
 
-- a server with Ubuntu or Debian; the panel's own server is fine. It needs about MEM MB of free memory; both amd64 and arm64 work;
+- a server with Ubuntu or Debian; the panel's own server is fine. It needs about 700 MB of free memory and 5 GB of disk space; both amd64 and arm64 work;
 - a Remnawave panel 3.3 or newer;
 - Telegram.
 

@@ -46,10 +46,13 @@ RUN for p in /tmp/patches/*.patch; do patch -p1 < "$p" || exit 1; done
 # libxray (разбор ссылок в xray-checker) — коммит, собранный с этим же xray-core.
 ARG XRAY_CORE=676eaf66f8f05d4d558ee7a74b4736623d3feeb9
 ARG LIBXRAY=6e33510350d18a9b906495ff81ae9eb572144ddd
-RUN go get github.com/xtls/xray-core@${XRAY_CORE} github.com/xtls/libxray@${LIBXRAY} \
+# Модули качаются с proxy.golang.org и sum.golang.org: при обрыве связи пробуем ещё раз.
+RUN n=1; until go get github.com/xtls/xray-core@${XRAY_CORE} github.com/xtls/libxray@${LIBXRAY} \
         golang.org/x/net@latest golang.org/x/crypto@latest golang.org/x/text@latest \
         google.golang.org/grpc@latest github.com/klauspost/compress@latest && \
-    go mod tidy && go mod download
+    go mod tidy && go mod download; do \
+        [ "$n" -lt 3 ] || exit 1; n=$((n + 1)); echo "Не скачалось, попытка $n"; sleep 15; \
+    done
 RUN go build -ldflags="-s -w -X main.version=${XC_VERSION}-rwmon" -o /usr/bin/xray-checker .
 
 FROM alpine:3.25
