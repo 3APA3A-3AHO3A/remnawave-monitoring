@@ -18,7 +18,11 @@ jobs:
         with:
           python-version: "3.13"
       - name: Тесты reporter
-        run: cd reporter && python -m unittest discover -v tests
+        run: |
+          pip install -q pytest
+          python -m pytest -q reporter/tests
+      - name: Скрипты установки
+        run: shellcheck -S warning install.sh apply.sh node/install.sh probe/install.sh
       - name: Дашборд собран из grafana/dashboard.py
         run: |
           python grafana/dashboard.py
@@ -28,6 +32,38 @@ jobs:
           cp .env.example .env
           sed -i 's/^GRAFANA_ADMIN_USER=$/GRAFANA_ADMIN_USER=ci/; s/^GRAFANA_ADMIN_PASSWORD=$/GRAFANA_ADMIN_PASSWORD=ci/' .env
           docker compose config -q
+
+  # Установка на чистой системе: скрипт для нод и запуск мониторинга с коротким примером настроек
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: node/install.sh ставится, переживает повторный запуск и отдаёт метрики
+        run: |
+          sudo ./node/install.sh --monitor-ip 203.0.113.10
+          sudo ./node/install.sh --no-firewall --warp-port 6001
+          grep -q '^WARP_PORT="6001"$' /etc/default/rwmon-node
+          curl -fsS http://127.0.0.1:9100/metrics > metrics.txt
+          grep '^rwmon_egress_up{egress="direct"} 1$' metrics.txt
+          grep '^rwmon_egress_timestamp_seconds' metrics.txt
+          sudo ./node/install.sh --uninstall
+          test ! -e /etc/cron.d/rwmon-egress
+      - name: Мониторинг запускается с config.example.toml
+        run: |
+          sed -e 's/^bot_token = ""/bot_token = "1:x"/' -e 's/^chat_id = ""/chat_id = "1"/' \
+              -e 's/^api_token = ""/api_token = "x"/' config.example.toml > config.toml
+          printf 'GRAFANA_ADMIN_USER=ci\nGRAFANA_ADMIN_PASSWORD=ci-password\n' > .env
+          # config.toml уже есть — это путь обновления: настройки должны остаться прежними
+          sha256sum config.toml .env > before.txt
+          sudo ./install.sh > install.log 2>&1 || { tail -50 install.log; exit 1; }
+          sha256sum -c before.txt
+          grep 'Обновлено' install.log
+          for s in config:exited prometheus:running grafana:running reporter:running checker:running; do
+            state=$(docker inspect -f '{{.State.Status}}' "rwmon-${s%%:*}")
+            echo "${s%%:*}: $state"; test "$state" = "${s##*:}"
+          done
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 3 http://127.0.0.1:3300/api/health
+          sudo docker compose exec -T reporter python -m rwmon ports
 
   checker:
     runs-on: ubuntu-latest

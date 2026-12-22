@@ -1,0 +1,8 @@
+# Для разработчиков
+
+- Тесты reporter: `python -m pytest reporter/tests` (Python 3.13; у самого reporter внешних зависимостей нет).
+- Дашборд не редактируется руками: правьте [`grafana/dashboard.py`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/grafana/dashboard.py). При `./apply.sh` контейнер `config` собирает его под проверки из `config.toml`; JSON в `grafana/dashboards/` — вариант по умолчанию (WARP, Psiphon, без проб) и запасной, пересобирается `python3 grafana/dashboard.py`. CI проверяет, что он совпадает с результатом скрипта.
+- CI ([`tests.yml`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/.github/workflows/tests.yml)) на каждый push и PR: тесты reporter, установка на чистой системе (`install.sh`, `node/install.sh`), сборка дашборда, проверка `docker-compose.yml` и сборка образа xray-checker с патчами.
+- [Dependabot](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/.github/dependabot.yml) раз в неделю открывает PR на новые версии образов (Prometheus, Grafana, blackbox exporter, базовые образы) и GitHub Actions.
+- [`xray-checker-release.yml`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/.github/workflows/xray-checker-release.yml) раз в неделю смотрит релизы xray-checker: если патчи ложатся на новую версию — открывает PR, если нет — issue.
+- Релиз: добавить раздел в [`CHANGELOG.md`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/CHANGELOG.md), затем `git tag vX.Y.Z` и `git push origin vX.Y.Z` — [`release.yml`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/.github/workflows/release.yml) создаст релиз с текстом из CHANGELOG.

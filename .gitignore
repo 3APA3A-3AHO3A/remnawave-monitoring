@@ -1,9 +1,10 @@
 # секреты
 .env
 *.env
-.env.bak
+.env.bak*
 !.env.example
 config.toml
+config.toml.bak*
 # проба из РФ: пароль, ключ и сгенерированный web.yml
 probe/secret/
 probe/web.yml

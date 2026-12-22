@@ -1,5 +1,7 @@
 """rwmon-reporter — мониторинг панелей Remnawave.
 
+  setup     — мастер настройки: спросит всё нужное и запишет config.toml (setup --add-panel — ещё одна панель)
+  ports     — строка для sysctl, если порты проверок нужно закрепить; пусто — не нужно
   run       — работать постоянно (так запускается контейнер reporter)
   render    — собрать конфиги Prometheus и Grafana из config.toml (контейнер config)
   check     — проверить доступ к панелям, Prometheus и Telegram
@@ -264,6 +266,23 @@ def _parse_ports(text):
     return out
 
 
+def ports_fix(ranges, proc='/proc/sys/net/ipv4'):
+    """Значение net.ipv4.ip_local_reserved_ports, если порты проверок пересекаются с исходящими
+    соединениями: наши порты вместе с уже закреплёнными. Пусто — ничего делать не нужно."""
+    try:
+        ports_check(proc, ranges)
+        return ''
+    except RuntimeError:
+        pass
+    try:
+        with open(f'{proc}/ip_local_reserved_ports') as f:
+            have = [x for x in f.read().strip().split(',') if x]
+    except OSError:
+        have = []
+    ours = [f'{a}-{b}' for a, b in sorted(ranges)]
+    return ','.join(have + [x for x in ours if x not in have])
+
+
 def ports_check(proc='/proc/sys/net/ipv4', ranges=((21000, 21999), (22000, 22999), (23000, 23999))):
     """Проверкам нужны порты 21000+, 22000+… на 127.0.0.1 — по тысяче на проверку. Если система раздаёт
     эти же порты исходящим соединениям, проверка однажды не сможет запуститься
@@ -318,6 +337,8 @@ def _toml_list(values):
 def migrate_checks(cfg):
     """Блоки [[check]] для текущих настроек: те же проверки, что работают сейчас.
     Вставить в config.toml вместо url_warp / url_psiphon, затем ./apply.sh."""
+    if not cfg.route_checks:
+        return '# Проверок маршрутов сейчас нет. Как их добавить: config.full.example.toml, блоки [[check]]'
     out = ['# Проверки маршрутов. Вставьте в config.toml (url_warp и url_psiphon в [checks] после этого',
            '# не нужны) и выполните ./apply.sh. Хосты выбираются по профилю ноды (profiles) или по',
            '# названию (hosts); без них — все полные хосты. Тег skip_tag на хосте снимает с него проверку.']
@@ -431,10 +452,16 @@ def main(argv):
     if cmd == 'migrate-checks':
         print(migrate_checks(config.load()))
         return 0
+    if cmd == 'setup':
+        from . import setup
+        return setup.run(argv[2:])
     if cmd in ('-h', '--help', 'help'):
         print(__doc__)
         return 0
     cfg = config.load()
+    if cmd == 'ports':
+        print(ports_fix(port_ranges(cfg)))
+        return 0
     clients = {p.id: Remnawave(p) for p in cfg.panels}
     if cmd == 'run':
         run_forever(cfg)

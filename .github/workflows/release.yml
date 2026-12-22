@@ -27,7 +27,7 @@ jobs:
           {
             echo
             echo '---'
-            echo '**Обновление:** `cd /opt/remnawave/monitoring && git pull && ./apply.sh`, затем `docker compose exec reporter python -m rwmon check`. Пробы из РФ: `cd /opt/rwmon-probe/probe && git pull && ./install.sh <IP мониторинга>`.'
+            echo '**Обновление:** в папке мониторинга `sudo ./install.sh` (или `git pull && ./apply.sh`). Пробы из РФ: `cd /opt/rwmon-probe/probe && git pull && ./install.sh <IP мониторинга>`.'
           } >> notes.md
           cat notes.md
 

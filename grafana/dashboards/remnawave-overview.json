@@ -1000,7 +1000,7 @@
               "type": "auto"
             }
           },
-          "noValue": "Пробы не подключены — README, «Проверка из РФ»"
+          "noValue": "Пробы не подключены — docs/ru/probes.md"
         },
         "overrides": [
           {

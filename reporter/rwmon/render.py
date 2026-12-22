@@ -93,9 +93,9 @@ NODE_METRICS = ('node_cpu_seconds_total|node_memory_(MemTotal|MemAvailable|SwapT
                 'node_reboot_required|rwmon_geodata_mtime_seconds|'
                 # TCP-сокеты ядра и OOM killer: ранние алерты о всплеске соединений и нехватке памяти
                 'node_sockstat_TCP_(inuse|tw|alloc)|node_netstat_Tcp_CurrEstab|node_vmstat_oom_kill|'
-                # память и запуск процесса Xray (тот же cron rwmon-egress из fixerror-node)
+                # память и запуск процесса Xray (тот же cron rwmon-egress из node/install.sh)
                 'rwmon_xray_.*|'
-                # выходы ноды: WARP, warp-cli, Psiphon (cron rwmon-egress из fixerror-node)
+                # выходы ноды: WARP, warp-cli, Psiphon (cron rwmon-egress из node/install.sh)
                 'rwmon_egress_.*')
 # Выход ноды «не работает», если cron rwmon-egress не писал результат дольше этого
 EGRESS_STALE_SECONDS = 300
@@ -411,8 +411,7 @@ def node_exporter_rules(cfg):
 ) {NAMES}''', '3m', 'Выход не работает на ноде', 'Выход на ноде снова работает',
               'Cron rwmon-egress на ноде раз в минуту ходит в интернет через каждый выход Xray (интерфейс '
               'warp, SOCKS warp-cli 6000, SOCKS Psiphon 1080). Этот выход три минуты не отвечает, хотя '
-              'напрямую нода в интернет выходит. Чинить — пункт меню fixerror-node для этого выхода '
-              '(WARP — 2 → 1 или 26, Psiphon — 2 → 27).',
+              'напрямую нода в интернет выходит. Обычно помогает перезапуск службы этого выхода на ноде.',
               'all', severity='warning', window=600, any_value=True,
               reason='{{ $labels.egress }}{{ if eq (printf "%.0f" $values.B.Value) "2" }}: '
                      'проверка выходов на ноде не запускалась больше 5 минут (cron rwmon-egress){{ end }}'),
