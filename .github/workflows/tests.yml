@@ -50,6 +50,7 @@ jobs:
           test ! -e /etc/cron.d/rwmon-egress
       - name: Мониторинг запускается с config.example.toml
         run: |
+          git switch -q -c ci && git clone -q . "$RUNNER_TEMP/monitoring" && cd "$RUNNER_TEMP/monitoring"
           sed -e 's/^bot_token = ""/bot_token = "1:x"/' -e 's/^chat_id = ""/chat_id = "1"/' \
               -e 's/^api_token = ""/api_token = "x"/' config.example.toml > config.toml
           printf 'GRAFANA_ADMIN_USER=ci\nGRAFANA_ADMIN_PASSWORD=ci-password\n' > .env

@@ -164,7 +164,8 @@ install_exporter() {
       die "порт $PORT уже занят другой программой. Если это свой node_exporter, замените его пакетом prometheus-node-exporter"
     fi
     echo "Ставлю node_exporter…"
-    export DEBIAN_FRONTEND=noninteractive
+    # NEEDRESTART_SUSPEND: установка пакета не должна перезапускать другие службы ноды
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
     apt-get update -qq || true
     # без рекомендаций: пакет тянет сборщики smartmontools и ipmitool, они не нужны
     apt-get install -y -qq --no-install-recommends prometheus-node-exporter cron curl iproute2 procps >/dev/null \
