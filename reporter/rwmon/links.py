@@ -319,6 +319,8 @@ def panel_links(rw, panel, route_checks=(), bypass=False, state=None):
 # name — название в проверке (метка name у xray_proxy_status). Читает exporter.
 HOSTS = []
 DOMAINS = []       # домены, на которые ходят клиенты: адреса и SNI хостов (для проверки блокировок РФ)
+SNI_ONLY = set()   # те из них, что стоят только в SNI: клиент подключается к другому адресу
+CLIENT_IPS = []    # IP, к которым подключаются клиенты: [{'ip', 'node_ip', 'panel', 'host'}]
 
 
 def node_map(cfg, clients, state, need_profiles=True):
@@ -440,6 +442,28 @@ def client_domains(per_panel):
     return sorted(out)
 
 
+def sni_only_domains(per_panel):
+    """Домены, которых нет среди адресов хостов, — только в SNI. Клиент к серверу такого домена
+    не подключается: открывается ли IP сайта, хосту неважно, важно лишь само имя."""
+    addresses = {outbound_address(e['outbound']).rsplit(':', 1)[0].strip('[]').lower().rstrip('.')
+                 for _, entries in per_panel for e in entries}
+    return set(client_domains(per_panel)) - addresses
+
+
+def client_ips(per_panel):
+    """IP из адресов хостов: у ноды их бывает несколько, и клиенты могут ходить не на тот,
+    что записан в панели. Домены в адресах сюда не входят — они проверяются как домены."""
+    out, seen = [], set()
+    for p, entries in per_panel:
+        for e in entries:
+            ip = outbound_address(e['outbound']).rsplit(':', 1)[0].strip('[]')
+            if _is_ip(ip) and (p.id, ip) not in seen:
+                seen.add((p.id, ip))
+                out.append({'ip': ip, 'node_ip': e.get('node_ip') or '', 'panel': p.id,
+                            'host': e['host'] + p.host_suffix})
+    return out
+
+
 def _is_ip(s):
     try:
         ipaddress.ip_address(s)
@@ -488,7 +512,7 @@ def write_probe_targets(cfg, checks):
 def refresh(cfg, clients, state=None):
     """Обновить списки проверок по всем панелям. Если панель не ответила —
     её хосты берём из прошлого удачного списка, чтобы проверки не пропали."""
-    global HOSTS, DOMAINS
+    global HOSTS, DOMAINS, SNI_ONLY, CLIENT_IPS
     state = {} if state is None else state
     folder = os.path.dirname(cfg.links_file) or '.'
     per_panel = []
@@ -512,6 +536,8 @@ def refresh(cfg, clients, state=None):
     nodes = node_map(cfg, clients, state) if need_nodes else []
     checks, HOSTS = combine(per_panel, cfg.route_checks, nodes, state)
     DOMAINS = client_domains(per_panel)
+    SNI_ONLY = sni_only_domains(per_panel)
+    CLIENT_IPS = client_ips(per_panel)
     full = [c['config'] for c in checks if not c['lite']]
     lite = [c['config'] for c in checks if c['lite']]
     # monitor.txt — прежний общий список полных хостов: его читают проверки, пока после

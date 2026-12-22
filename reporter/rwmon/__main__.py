@@ -482,14 +482,15 @@ def main(argv):
         if len(argv) < 3:
             print('Использование: rwmon scan <IP или домен>')
             return 2
-        s = scan.summarize(scan.probe(argv[2], cfg.rkn_token))
+        known = (scan.load(cfg).get('items') or {}).get(argv[2]) or {}
+        s = scan.summarize(scan.probe(argv[2], cfg.rkn_token), known.get('sni_only'))
         print(f'{argv[2]}: ответили {s["answered"]} из {s["online"]}, открывают {s["ok"]}, '
               f'не уверены {s["uncertain"]}, блокируют {s["bad"]}')
         if s['bad']:
             print('  ' + scan.why(s))
             for x in s['scanners']:
                 print(f'  {x["who"]}: ' + ('; '.join(x['facts']) or ', '.join(x['verdicts'])))
-        if s['cdn']:
+        if scan.note(s):
             print('  ' + scan.note(s))
     elif cmd == 'gemini':                         # только показать: алерты считает работающий reporter
         part = argv[2].lower() if len(argv) > 2 else ''

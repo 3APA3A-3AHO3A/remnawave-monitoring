@@ -26,11 +26,12 @@ class Rw:
 class RknTest(unittest.TestCase):
     def setUp(self):
         self.sleep, rkn.time.sleep = rkn.time.sleep, lambda s: None
-        self.domains = links.DOMAINS
+        self.saved = links.DOMAINS, links.SNI_ONLY, links.CLIENT_IPS
+        links.SNI_ONLY, links.CLIENT_IPS = set(), []
 
     def tearDown(self):
         rkn.time.sleep = self.sleep
-        links.DOMAINS = self.domains
+        links.DOMAINS, links.SNI_ONLY, links.CLIENT_IPS = self.saved
 
     def cfg(self, **kw):
         cfg = make_cfg(rkn={'interval_hours': 6, 'extra': ['extra.example'], **kw})
@@ -80,6 +81,36 @@ class RknTest(unittest.TestCase):
         cfg.rkn_exclude = ['Sweden 1 R', 'gateway.example.com']   # по названию ноды и по домену
         got = {t['target'] for t in rkn.targets(cfg, clients)}
         self.assertEqual(got, {'cdn.example.com', 'extra.example'})
+
+    def test_targets_client_ips(self):
+        """Клиенты ходят на другой IP ноды — он тоже проверяется; ноды из exclude и выключенные — нет."""
+        cfg = self.cfg()
+        links.DOMAINS = []
+        a, b = cfg.panels[0].id, cfg.panels[1].id
+
+        def ip(ip, node, panel=a, host='Host'):
+            return {'ip': ip, 'node_ip': node, 'panel': panel, 'host': host}
+        links.CLIENT_IPS = [ip('5.5.5.5', '5.5.5.5'), ip('5.5.5.6', '5.5.5.5'), ip('8.8.4.4', '', host='Relay'),
+                            ip('6.6.6.7', '6.6.6.6'), ip('6.6.6.6', ''), ip('10.0.0.1', '5.5.5.5'),
+                            ip('7.7.7.7', '', panel=b)]
+
+        class Down:
+            def nodes(self):
+                raise OSError('panel down')
+        clients = {a: Rw([{'name': 'Sweden 1', 'address': '5.5.5.5'},
+                          {'name': 'Off', 'address': '6.6.6.6', 'isDisabled': True}]), b: Down()}
+        got = {t['target']: t['name'] for t in rkn.targets(cfg, clients) if t['kind'] == 'node'}
+        self.assertEqual(got, {'5.5.5.5': 'Sweden 1', '5.5.5.6': 'Sweden 1', '8.8.4.4': 'Relay'})
+        cfg.rkn_exclude = ['Sweden 1']                       # по названию ноды — все её адреса
+        self.assertEqual({t['target'] for t in rkn.targets(cfg, clients)}, {'8.8.4.4', 'extra.example'})
+
+    def test_targets_sni_only(self):
+        cfg = self.cfg()
+        links.DOMAINS = ['cdn.example.com', 'sni.example.com', 'extra.example']
+        links.SNI_ONLY = {'sni.example.com', 'extra.example'}
+        clients = {p.id: Rw([]) for p in cfg.panels}
+        got = {t['target'] for t in rkn.targets(cfg, clients) if t.get('sni_only')}
+        self.assertEqual(got, {'sni.example.com'})           # extra — адрес, который просили проверять
 
     def test_run_alert_and_report(self):
         cfg = self.cfg()
@@ -161,6 +192,10 @@ class RknTest(unittest.TestCase):
         ip = {'protocol': 'vless', 'settings': {'vnext': [{'address': '1.1.1.1', 'port': 443}]}}
         got = links.client_domains([(p, [{'outbound': ob}, {'outbound': ip}])])
         self.assertEqual(got, ['cdn.example.com', 'gateway.example.com'])
+        per_panel = [(p, [{'outbound': ob, 'host': 'A'}, {'outbound': ip, 'host': 'B', 'node_ip': '1.1.1.2'}])]
+        self.assertEqual(links.sni_only_domains(per_panel), {'gateway.example.com'})
+        self.assertEqual(links.client_ips(per_panel), [{'ip': '1.1.1.1', 'node_ip': '1.1.1.2', 'panel': p.id,
+                                                        'host': 'B' + p.host_suffix}])
 
 
 if __name__ == '__main__':

@@ -40,7 +40,8 @@ def rkn_scan_rows(cfg, target):
     since = x.get('since') or {}
     scanners = x.get('scanners')
     if scanners is None:          # измерение до 3.8.0: только кто и какой вердикт
-        for v, title in scan.BAD.items():
+        for v in scan.bad_kinds(x.get('sni_only')):
+            title = scan.BAD[v]
             for who in (x.get('by') or {}).get(v) or []:
                 rows.append((who, esc(title)))
     for s in scanners or []:

@@ -120,7 +120,7 @@ def test_metrics_and_daily(tmp_path):
     assert 'rwmon_rkn_scan_blocked{target="x.com",kind="domain",name="x.com",why=""} 0' in text
     assert 'who="ТСПУ: Beeline, MTS (Москва); по SNI: Beeline"' in text
     sec = '\n'.join(scan.telegram_section(data))
-    assert 'нода NL 1: блокируют 2 из 4' in sec
+    assert 'нода NL 1 <code>1.2.3.4</code>: блокируют 2 из 4' in sec
     clean = scan.telegram_section({'items': {'x.com': data['items']['x.com']}})
     assert 'блокировок не видят, адресов: 1' in '\n'.join(clean)
     assert scan.telegram_section({}) == []
@@ -243,3 +243,45 @@ def test_saved_cdn_block_recounted_once(tmp_path):
     text = out.text()
     assert 'rwmon_rkn_scan_blocked{target="cdn.x",kind="domain",name="cdn.x",why=""} 0' in text
     assert 'who="CDN 16–20 КБ у 9 (не блокировка' in text
+
+
+def _res(*verdicts):
+    return {'online': len(verdicts), 'results': [
+        {'provider': f'P{i}', 'region': '', 'verdicts': v} for i, v in enumerate(verdicts)]}
+
+
+def test_sni_only_tcp_is_note_not_alert():
+    """Домен только в SNI: не открывается IP сайта — справка; режут имя или DNS — тревога."""
+    r = _res(['tspu_block', 'cdn_block'], ['tspu_block'], ['ok'])
+    assert scan.summarize(r)['blocked'] is True              # обычный адрес — тревога, как раньше
+    s = scan.summarize(r, sni_only=True)
+    assert (s['bad'], s['blocked'], s['ok'], s['scanners']) == (0, False, 1, [])
+    assert scan.why(s) == '' and scan.kinds(s) == ''
+    assert scan.note(s).startswith('IP сайта не открывается у 2 (домен только в SNI')
+    assert 'CDN 16–20 КБ у 1' in scan.note(s)
+    sec = '\n'.join(scan.telegram_section({'items': {'sni.example': dict(s, name='sni.example', kind='domain',
+                                                                         ts=time.time())}}))
+    assert 'блокировок не видят' in sec and 'не открывается IP сайта' in sec and 'sni.example' in sec
+    for v in ('sni_block', 'dns_spoofing'):
+        s = scan.summarize(_res([v], [v, 'tspu_block'], ['ok']), sni_only=True)
+        assert (s['bad'], s['blocked'], scan.kinds(s)) == (2, True, scan.BAD[v])
+
+
+def test_step_applies_sni_only_to_saved_result(tmp_path, monkeypatch):
+    """Измерение до обновления: тревога гаснет на первом же шаге, а не через сутки; и обратно."""
+    tg = {'target': 'sni.example', 'kind': 'domain', 'name': 'sni.example', 'sni_only': True}
+    fresh = {'target': 'a', 'kind': 'node', 'name': 'A'}
+    monkeypatch.setattr(scan.rkn, 'targets', lambda c, cl: [tg, fresh])
+    old = dict(scan.summarize(_res(['tspu_block'], ['tspu_block'], ['ok'])), name='sni.example',
+               kind='domain', ts=time.time())
+    del old['sni_only']
+    data = {'items': {'sni.example': old}}
+    ok = lambda t: _res(['ok'])                              # noqa: E731
+    scan.step(cfg(tmp_path), None, data, ok)
+    x = data['items']['sni.example']
+    assert (x['blocked'], x['bad'], x['ok']) == (False, 0, 1)
+    assert scan.normalize(dict(x))['blocked'] is False       # и после перезапуска тоже
+    tg.pop('sni_only')
+    fresh['target'] = 'b'
+    scan.step(cfg(tmp_path), None, data, ok)
+    assert (x['blocked'], x['bad']) == (True, 2)

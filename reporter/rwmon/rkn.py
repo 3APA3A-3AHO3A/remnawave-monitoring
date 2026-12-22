@@ -56,8 +56,9 @@ def host_of(address):
 
 def targets(cfg, clients, state=None):
     """Что проверять: [{'target', 'kind': 'node'|'domain', 'name'}] без повторов.
-    Ноды — по IP из панелей (частные адреса пропускаем), домены — адреса и SNI
-    хостов для проверок, сайты из [[site]] и [rkn] extra; без того, что в [rkn] exclude."""
+    Ноды — по IP из панелей (частные адреса пропускаем) и по IP из адресов хостов, если клиенты
+    ходят на другой адрес ноды; домены — адреса и SNI хостов для проверок, сайты из [[site]]
+    и [rkn] extra; без того, что в [rkn] exclude. sni_only=True — домен стоит только в SNI."""
     state = {} if state is None else state
     out, seen = [], set()
 
@@ -70,18 +71,33 @@ def targets(cfg, clients, state=None):
                 if t['target'] == target and name not in t['name'].split(' / '):
                     t['name'] += f' / {name}'
 
+    by_ip, off = {}, set()          # (панель, IP ноды) → название; выключенные и из exclude_nodes
+    answered = set()
     for p in cfg.panels:
         try:
             nodes = clients[p.id].nodes() or []
         except Exception as e:
             log('rkn', f'[{p.title}] ноды не получены: {e}')
             continue
+        answered.add(p.id)
         for n in nodes:
-            if not isinstance(n, dict) or not exporter.node_is_watched(n, p):
+            if not isinstance(n, dict):
                 continue
             ip = resolve_ip(host_of(n.get('address')), state)
+            if not exporter.node_is_watched(n, p):
+                off.add((p.id, ip))
+                continue
+            by_ip[(p.id, ip)] = n.get('name') or ip
             if ip and _public(ip):
                 add(ip, 'node', n.get('name') or ip)
+    known = set(seen)
+    for c in links.CLIENT_IPS:
+        ip, node = c['ip'], (c['panel'], c['node_ip'])
+        if ip in known or not _public(ip) or c['panel'] not in answered:
+            continue
+        if (c['panel'], ip) in off or (node in off and node not in by_ip):
+            continue
+        add(ip, 'node', by_ip.get(node) or c['host'])
     domains = list(links.DOMAINS) + [host_of(s.url) for s in cfg.sites] + list(cfg.rkn_extra)
     for d in domains:
         d = host_of(d)
@@ -92,6 +108,11 @@ def targets(cfg, clients, state=None):
                 add(d, 'node', d)
         else:
             add(d, 'domain', d)
+    # Сайт из [[site]] и домен из extra проверяем как адрес, даже если он же стоит в SNI
+    direct = {host_of(s.url) for s in cfg.sites} | {host_of(x) for x in cfg.rkn_extra}
+    for t in out:
+        if t['kind'] == 'domain' and t['target'] in links.SNI_ONLY - direct:
+            t['sni_only'] = True
     skip = {x.lower() for x in cfg.rkn_exclude}
     return [t for t in out if t['target'].lower() not in skip
             and not {n.lower() for n in t['name'].split(' / ')} & skip]
