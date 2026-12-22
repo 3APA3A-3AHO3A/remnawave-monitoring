@@ -27,7 +27,7 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import egress, feed, links, proxies, rkn, scan
+from . import egress, feed, gemini, links, proxies, rkn, scan
 from .clients import DNS_RETRY_DELAY, ApiError, Prometheus, Remnawave, is_dns_error
 from .util import log, read_json, resolve_ip
 
@@ -61,6 +61,10 @@ HELP = {
     'rwmon_proxy_error_code': ('gauge', 'Причина сбоя прокси: 0 нет, 1 таймаут, 2 отказ, 3 логин, 4 протокол, 5 DNS, 9 другое'),
     'rwmon_proxy_latency_seconds': ('gauge', 'Сколько заняла проверка через прокси'),
     'rwmon_proxy_exit_info': ('gauge', 'IP выхода прокси'),
+    'rwmon_gemini_code': ('gauge', 'Gemini через хост: 0 отвечает, 1 отказ IP, 2 капча, 3 нет ответа, 4 непонятно'),
+    'rwmon_gemini_fail': ('gauge', 'Сбой Gemini, подтверждённый повторами: код причины, 0 — сбоя нет'),
+    'rwmon_gemini_place': ('gauge', 'Где Gemini видит выход хоста'),
+    'rwmon_gemini_checked_timestamp_seconds': ('gauge', 'Когда Gemini проверяли через хост'),
     'rwmon_rkn_blocked': ('gauge', 'Блокировки РФ (cheburcheck): IP ноды или домен в списках (1) или нет (0)'),
     'rwmon_rkn_timestamp_seconds': ('gauge', 'Когда была последняя проверка блокировок РФ'),
     'rwmon_rkn_scan_blocked': ('gauge', 'Сканеры cheburcheck в сетях РФ: адрес блокируют (1) или нет (0)'),
@@ -637,6 +641,7 @@ class Exporter:
         self.ru = feed.Store()          # результаты проб из РФ (приходят через feed.py)
         self.exit_lookup = egress.Lookup(cfg) if egress.needed(cfg) else None
         self.proxies = proxies.Checker(cfg, self.clients) if cfg.proxies_enabled else None
+        self.gemini = gemini.Checker(cfg) if cfg.gemini_enabled else None
 
     def poll_once(self):
         lines = Lines()
@@ -678,6 +683,8 @@ class Exporter:
             _warn(self.state, 'geocheck', f'GeoCheck для Grafana: {e!r}')
         if self.proxies is not None:
             self.proxies.lines(lines)
+        if self.gemini is not None:
+            self.gemini.lines(lines)
         if self.cfg.rkn_enabled:
             rkn_lines(rkn.load_last(self.cfg), lines)
             if self.cfg.rkn_token:
@@ -755,6 +762,8 @@ class Exporter:
         feed.start(self.cfg, self.ru)
         if self.proxies is not None:
             self.proxies.start()
+        if self.gemini is not None:
+            self.gemini.start()
         threading.Thread(target=self.loop, daemon=True).start()
         log('metrics', f'метрики панелей: http://127.0.0.1:{self.cfg.reporter_port}/metrics, '
                        f'опрос раз в {self.cfg.poll_interval} с')

@@ -7,6 +7,7 @@
   geocheck  — прогнать GeoCheck сейчас (--send — сразу отправить сводку)
   rkn       — проверить IP нод и домены по спискам блокировок РФ сейчас (cheburcheck.ru)
   scan      — проверить адрес сканерами cheburcheck в сетях РФ сейчас: scan <IP или домен>
+  gemini    — спросить Gemini через каждый хост сейчас: gemini [часть названия хоста]
   report    — собрать ежедневную сводку сейчас (--dry-run — только показать)
   migrate   — напечатать config.toml из старого .env (переход с версии для одной панели)
   migrate-checks — напечатать блоки [[check]] вместо [checks] url_warp / url_psiphon (переход на 2.0)
@@ -20,7 +21,7 @@ import threading
 import time
 import urllib.request
 
-from . import bot, config, daily, egress, exporter, feed, geocheck, links, render, rkn, scan
+from . import bot, config, daily, egress, exporter, feed, gemini, geocheck, links, render, rkn, scan
 from .clients import Prometheus, Remnawave, Telegram
 from .util import log, now, read_json, write_json
 
@@ -490,6 +491,13 @@ def main(argv):
                 print(f'  {x["who"]}: ' + ('; '.join(x['facts']) or ', '.join(x['verdicts'])))
         if s['cdn']:
             print('  ' + scan.note(s))
+    elif cmd == 'gemini':                         # только показать: алерты считает работающий reporter
+        part = argv[2].lower() if len(argv) > 2 else ''
+        for name, (port, online, _) in gemini.hosts().items():
+            if part in name.lower():
+                code, place = gemini.ask(port) if online else (None, '')
+                print(f'{name}: {gemini.TEXT[code] if online else "хост не работает"}'
+                      + (f' — {place}' if place else ''), flush=True)
     elif cmd == 'report':
         daily.send(Prometheus(cfg.prometheus_url), clients, cfg, dry_run='--dry-run' in argv)
     else:
