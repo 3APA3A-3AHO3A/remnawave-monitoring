@@ -4,7 +4,7 @@
 # Данные Prometheus и Grafana при этом сохраняются.
 set -e
 cd "$(dirname "$0")"
-[ -f config.toml ] || { echo "Нет config.toml — см. README, раздел «Установка»"; exit 1; }
+[ -f config.toml ] || { echo "Нет config.toml. Запустите ./install.sh"; exit 1; }
 docker compose build
 if ! docker compose up -d --force-recreate --remove-orphans; then
   echo

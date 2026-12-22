@@ -89,9 +89,17 @@ ASN = {'104.28.0.0/16': {'autonomous_system_number': 13335, 'autonomous_system_o
        '5.6.0.0/16': {'autonomous_system_number': 60068, 'autonomous_system_organization': 'Datacamp'}}
 
 
+LEGACY = {'url_warp': 'https://icanhazip.com', 'url_psiphon': 'http://ip-api.com/line/?fields=query'}
+
+
 class ConfigChecksTest(unittest.TestCase):
+    def test_no_checks_by_default(self):
+        """Нет блоков [[check]] и полей 1.x — проверок маршрутов нет, ложных алертов WARP тоже."""
+        self.assertEqual(make_cfg(checks={}).route_checks, [])
+        self.assertEqual(make_cfg(checks={'interval': 300}).route_checks, [])
+
     def test_legacy(self):
-        cfg = make_cfg()
+        cfg = make_cfg(checks=LEGACY)
         self.assertEqual([(c.id, c.egress, c.legacy) for c in cfg.route_checks],
                          [('warp', 'other', True), ('psiphon', 'other', True)])
         cfg = make_cfg(checks={'url_warp': 'https://x.example'})
@@ -125,12 +133,12 @@ class ConfigChecksTest(unittest.TestCase):
         self.assertFalse(warp.applies('RU', ['Default RU']))
         self.assertTrue(usa.applies('US', []))
         self.assertFalse(usa.applies('PL', ['Default EU']))
-        self.assertTrue(make_cfg().route_checks[0].applies('Любой', []))   # без profiles и hosts — всем
+        self.assertTrue(make_cfg(checks=LEGACY).route_checks[0].applies('Любой', []))   # без profiles и hosts — всем
 
     def test_migrate_round_trip(self):
         """migrate-checks печатает блоки, которые дают те же проверки."""
         import tomllib
-        for cfg in (make_cfg(), make_cfg(check=CHECKS)):
+        for cfg in (make_cfg(checks=LEGACY), make_cfg(check=CHECKS)):
             text = migrate_checks(cfg)
             again = make_cfg(check=tomllib.loads(text)['check']).route_checks
             strip = lambda cs: [{k: v for k, v in c.__dict__.items() if k != 'legacy'} for c in cs]

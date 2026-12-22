@@ -211,14 +211,34 @@ def check_config(name, outbound):
     return {'remarks': name, 'outbounds': [ob]}
 
 
-def select_hosts(raw_configs, json_configs, tag):
+ALL_HOSTS = '*'            # host_tag = "*": проверять все хосты подписки, теги не нужны
+
+
+def is_balancer(config):
+    """Балансировщик («автовыбор»): в конфиге несколько серверов, проверять его как один хост нельзя."""
+    if (config.get('routing') or {}).get('balancers'):
+        return True
+    return sum(1 for o in config.get('outbounds') or []
+               if isinstance(o, dict) and o.get('protocol') and o['protocol'] not in SERVICE_PROTOCOLS) > 1
+
+
+def select_hosts(raw_configs, json_configs, tag, exclude=(), skip_tag=''):
     """raw_configs — resolvedProxyConfigs из /raw (теги и названия хостов),
     json_configs — подписка в формате Xray JSON.
+    tag = "*" — все хосты, кроме балансировщиков и хостов с тегом skip_tag (лёгкая проверка).
+    exclude — названия хостов, которые не проверять.
     Возвращает ([(аутбаунд, название)], названия, которых нет в JSON)."""
+    every = tag == ALL_HOSTS
+    balancers = {c.get('remarks') for c in json_configs if isinstance(c, dict) and is_balancer(c)} if every else set()
     wanted = {}
     for c in raw_configs:
         meta = c.get('metadata') or {}
-        if tag in (meta.get('tags') or []) and not meta.get('isDisabled'):
+        tags = meta.get('tags') or []
+        if exclude and {c.get('finalRemark'), meta.get('remark')} & set(exclude):
+            continue
+        if every and (skip_tag and skip_tag in tags or c.get('finalRemark') in balancers):
+            continue
+        if (every or tag in tags) and not meta.get('isDisabled'):
             for name in (c.get('finalRemark'), meta.get('remark')):
                 if name:
                     wanted[name] = meta.get('remark') or name
@@ -281,8 +301,8 @@ def panel_links(rw, panel, route_checks=(), bypass=False, state=None):
     raw = rw.raw_subscription(user['shortUuid'])
     configs = raw.get('resolvedProxyConfigs') or []
     sub = rw.json_subscription(user['shortUuid'])
-    full, missing = select_hosts(configs, sub, panel.host_tag)
-    lite, lite_missing = select_hosts(configs, sub, panel.host_tag_lite)
+    full, missing = select_hosts(configs, sub, panel.host_tag, panel.exclude_hosts, panel.host_tag_lite)
+    lite, lite_missing = select_hosts(configs, sub, panel.host_tag_lite, panel.exclude_hosts)
     full_keys = {connection_key(ob) for ob, _ in full}
     lite = [(ob, name) for ob, name in lite if connection_key(ob) not in full_keys]
     if missing or lite_missing:
@@ -295,8 +315,8 @@ def panel_links(rw, panel, route_checks=(), bypass=False, state=None):
             # панель отдала заглушки («лимит устройств», «подписка отключена»…)
             hint = (' в JSON-подписке — проверьте, что пользователь активен и у него '
                     'не исчерпан лимит устройств (HWID)')
-        log('links', f'[{panel.title}] у пользователя «{panel.monitor_user}» нет хостов с тегами '
-                     f'{panel.host_tag} / {panel.host_tag_lite}' + hint)
+        what = 'хостов' if panel.host_tag == ALL_HOSTS else f'хостов с тегами {panel.host_tag} / {panel.host_tag_lite}'
+        log('links', f'[{panel.title}] у пользователя «{panel.monitor_user}» нет {what}' + hint)
     skips = host_skips(configs, panel.skip_tags(route_checks))
     entries = ([{'outbound': ob, 'host': name, 'lite': False, 'skip': skips.get(name, [])} for ob, name in full] +
                [{'outbound': ob, 'host': name, 'lite': True, 'skip': []} for ob, name in lite])

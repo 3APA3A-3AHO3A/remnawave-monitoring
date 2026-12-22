@@ -1,0 +1,8 @@
+# Development
+
+- reporter tests: `python -m pytest reporter/tests` (Python 3.13; reporter itself has no external dependencies).
+- The dashboard is not edited by hand: change [`grafana/dashboard.py`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/grafana/dashboard.py). On `./apply.sh` the `config` container builds it for the checks in `config.toml`; the JSON in `grafana/dashboards/` is the default (WARP, Psiphon, no probes) and the fallback, rebuilt with `python3 grafana/dashboard.py`. CI checks that it matches the script's output.
+- CI ([`tests.yml`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/.github/workflows/tests.yml)) on every push and PR: reporter tests, dashboard build, `docker-compose.yml` validation and the xray-checker image build with patches.
+- [Dependabot](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/.github/dependabot.yml) opens weekly PRs for new image versions (Prometheus, Grafana, blackbox exporter, base images) and GitHub Actions.
+- [`xray-checker-release.yml`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/.github/workflows/xray-checker-release.yml) checks xray-checker releases weekly: if the patches apply to a new version it opens a PR, otherwise an issue.
+- Release: add a section to [`CHANGELOG.md`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/CHANGELOG.md), then `git tag vX.Y.Z` and `git push origin vX.Y.Z` — [`release.yml`](https://github.com/3APA3A-3AHO3A/remnawave-monitoring/blob/main/.github/workflows/release.yml) creates a release with the text from the CHANGELOG.

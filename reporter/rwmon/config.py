@@ -61,6 +61,9 @@ class Panel:
     host_tag_no_warp: str = 'MONITORING_NO_WARP'
     host_tag_no_psiphon: str = 'MONITORING_NO_PSIPHON'
 
+    # Хосты, которые не проверять, по названию. Нужно в основном при host_tag = "*"
+    exclude_hosts: set = field(default_factory=set)
+
     def skip_tags(self, checks=()):
         """Тег-исключение → какую проверку он отключает. У проверок, собранных из старых
         настроек, тег берётся из host_tag_no_warp / host_tag_no_psiphon панели."""
@@ -322,6 +325,7 @@ def parse(data, env=os.environ):
             telegram=_telegram(p.get('telegram'), f'{where} ({pid})', tg_default),
             host_exit=_host_exit(p.get('host_exit'), f'{where} ({pid})'),
             node_address=_node_address(p.get('node_address'), f'{where} ({pid})'),
+            exclude_hosts=_str_set(p.get('exclude_hosts'), f'{where} ({pid})', 'exclude_hosts'),
             host_tag_no_warp=str(p.get('host_tag_no_warp', 'MONITORING_NO_WARP')).strip(),
             host_tag_no_psiphon=str(p.get('host_tag_no_psiphon', 'MONITORING_NO_PSIPHON')).strip(),
         ))
@@ -359,7 +363,7 @@ def parse(data, env=os.environ):
         url_xray=chk.get('url_xray', Config.url_xray),
         url_warp=chk.get('url_warp', Config.url_warp),
         url_psiphon=chk.get('url_psiphon', Config.url_psiphon),
-        route_checks=_route_checks(data.get('check'), chk),
+        route_checks=_route_checks(data.get('check'), chk, panels_raw),
         clients_drop_min_avg=num(al, 'clients_drop_min_avg', 3, 'alerts', kind=float),
         clients_drop_max_now=num(al, 'clients_drop_max_now', 1, 'alerts', kind=float),
         panel_lag_ms=num(al, 'panel_lag_ms', 200, 'alerts', minimum=1, kind=float),
@@ -423,10 +427,18 @@ def _str_set(value, where, key, upper=False, lower=False):
     return {v.upper() for v in out} if upper else {v.lower() for v in out} if lower else out
 
 
-def _route_checks(items, chk):
-    """[[check]] — проверки маршрутов. Нет ни одного блока — старые WARP и Psiphon."""
+LEGACY_KEYS = ('url_warp', 'url_psiphon')
+LEGACY_TAGS = ('host_tag_no_warp', 'host_tag_no_psiphon')
+
+
+def _route_checks(items, chk, panels=()):
+    """[[check]] — проверки маршрутов. Нет ни одного блока — проверок маршрутов нет.
+    Настройки 1.x узнаются по своим полям (url_warp, url_psiphon, host_tag_no_*):
+    у них работают прежние WARP и Psiphon."""
     if items is None:
-        return legacy_route_checks(chk)
+        if any(k in chk for k in LEGACY_KEYS) or any(k in p for p in panels for k in LEGACY_TAGS):
+            return legacy_route_checks(chk)
+        return []
     if not isinstance(items, list):
         raise ConfigError('config.toml: [[check]] — блоки проверок, каждый начинается с [[check]]')
     if len(items) > MAX_ROUTE_CHECKS:

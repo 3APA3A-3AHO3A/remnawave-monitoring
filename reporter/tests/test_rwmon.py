@@ -21,6 +21,8 @@ def make_cfg(**over):
              'telegram': {'bot_token': '2:y', 'chat_id': '-200'}},
         ],
         'alerts': {'outbound_tags': ['psiphon-out', 'WARP']},
+        # поле 1.x: с ним работают прежние проверки WARP и Psiphon
+        'checks': {'url_warp': 'https://icanhazip.com'},
     }
     data.update(over)
     return config.parse(data, env={})
@@ -490,17 +492,6 @@ class ConfigTest(unittest.TestCase):
         ):
             with self.assertRaises(config.ConfigError, msg=bad):
                 config.parse(bad, env={})
-
-    def test_example_file(self):
-        """config.example.toml из репозитория читается (после заполнения токенов)."""
-        import tomllib
-        path = os.path.join(os.path.dirname(__file__), '..', '..', 'config.example.toml')
-        with open(path, 'rb') as f:
-            data = tomllib.load(f)
-        data['panel'][0]['api_token'] = 't'
-        data['panel'][0]['telegram'] = TG
-        cfg = config.parse(data, env={})
-        self.assertEqual(cfg.report_time, (15, 0))
 
 
 class FakePanel:
