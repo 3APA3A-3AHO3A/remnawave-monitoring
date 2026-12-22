@@ -108,6 +108,12 @@ PROXY_REASONS = {
     9: 'обрыв соединения',
 }
 GEODATA_STALE_DAYS = 2
+# Числа совпадают с константами в gemini.py
+GEMINI_REASONS = {
+    1: 'Google отказывает IP, с которого выходит хост (ошибка 1060)',
+    2: 'Google показывает капчу вместо Gemini',
+    3: 'Gemini не отвечает: таймаут, обрыв или ошибка HTTP',
+}
 
 
 def node_job(cfg):
@@ -435,6 +441,26 @@ def proxy_rules():
     ]
 
 
+def gemini_rules(cfg):
+    every = cfg.gemini_interval // 60
+    return [
+        # счёт неудач подряд ведёт gemini.py: rwmon_gemini_fail > 0 — сбой уже подтверждён повторами
+        _rule('rwmon-gemini-down', 'Gemini не работает',
+              'rwmon_host{primary="1"} * on (name) group_left () (max by (name) (rwmon_gemini_fail) > 0)', '0s',
+              'Gemini не работает через хост', 'Gemini снова работает через хост',
+              f'Раз в {every} мин мониторинг без аккаунта отправляет Gemini короткое сообщение через хост, как '
+              'клиент. Google отказал два раза подряд, или ответа не было три раза подряд. Хост при этом '
+              'работает: дело в IP выхода или в правиле маршрутизации для Gemini на ноде.', 'host',
+              reason=_reason_by_code(GEMINI_REASONS)),
+        _rule('rwmon-gemini-blind', 'Проверка Gemini не понимает ответы',
+              '(count(rwmon_gemini_code == 4) == count(rwmon_gemini_code)) * 0 + 1', '1h',
+              'Проверка Gemini не понимает ответы', 'Проверка Gemini снова понимает ответы',
+              'Через все хосты приходит незнакомый ответ: скорее всего, Google поменял страницу или формат, '
+              'и проверку пора обновить. Работает ли Gemini у клиентов, она сейчас не видит.',
+              'all', severity='warning'),
+    ]
+
+
 def rules(cfg):
     # две неудачные проверки подряд: интервал + минута на опрос результата
     for_check = f'{math.ceil((cfg.check_interval + 60) / 60)}m'
@@ -574,6 +600,7 @@ def rules(cfg):
           if cfg.node_exporter_port else []),
         *(node_exporter_rules(cfg) if cfg.node_exporter_port else []),
         *(proxy_rules() if cfg.proxies_enabled else []),
+        *(gemini_rules(cfg) if cfg.gemini_enabled else []),
         *([_rule('rwmon-probe-down', 'Проба из РФ молчит',
                  '(max by (probe) (rwmon_ru_probe_up) == 0) * 0 + 1', '10m',
                  'Проба из РФ не присылает результаты', 'Проба из РФ снова работает',
@@ -720,7 +747,7 @@ def dashboard(cfg):
         spec.loader.exec_module(mod)
         checks = [(c.id, c.title) for c in cfg.route_checks]
         return mod.build(checks, servers=bool(cfg.node_exporter_port), probes=[p.name for p in cfg.probes],
-                         scanners=bool(cfg.rkn_enabled and cfg.rkn_token))
+                         scanners=bool(cfg.rkn_enabled and cfg.rkn_token), gemini=cfg.gemini_enabled)
     except Exception as e:
         print(f'дашборд не собран из {path} ({e!r}) — беру готовый из репозитория')
         with open(os.path.join(SRC, 'grafana', 'dashboards', 'remnawave-overview.json'), encoding='utf-8') as f:

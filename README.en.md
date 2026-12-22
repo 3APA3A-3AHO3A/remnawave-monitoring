@@ -124,6 +124,8 @@ The reason in the line: for a host — the verdict (blocked in Russia, broken en
 | Exit down on node | `[node_exporter]` and the `rwmon-egress` cron on the node ([fixerror-node](https://github.com/3APA3A-3AHO3A/fixerror-node), menu 2 → 31): an exit (warp, warpcli, psiphon) has not opened the page for 3 minutes while the node itself reaches the internet directly. Or the check on the node has not run for 5 minutes | all chats |
 | WARP not via Cloudflare | the WARP exit answers, but Cloudflare trace shows `warp=off` | all chats |
 | Proxy not responding | a remote SOCKS/HTTP outbound from the profiles has not worked for 3 minutes: timeout, refused, wrong credentials | all chats |
+| Gemini not working | `[gemini]`: through the host Google refuses the exit IP (twice in a row), shows a captcha or Gemini does not answer (three times in a row). The host itself works | the panel's chat |
+| Gemini check does not understand the answers | `[gemini]`: an unknown answer through every host for an hour — Google changed the format, the check needs an update | all chats |
 | Node metrics missing | `[node_exporter]`: Prometheus has not been able to scrape the node for 10 minutes — usually the node firewall still allows 9100 only from the old monitoring IP | all chats |
 | Hosts are not checked | the host exists in the panel but the checker does not see it (e.g. xray-checker failed to load the list) | all chats |
 | reporter / host checks not working | the monitoring itself is broken | all chats |
@@ -537,6 +539,22 @@ exclude = []      # tags or "address:port" — e.g. a proxy that only accepts no
 
 - Proxy credentials live only in reporter's memory: they never reach metrics, logs or disk.
 - A proxy that only accepts node IPs shows "wrong credentials or refused" from the monitoring server — add it to `exclude` or allow the monitoring IP.
+
+### Gemini through hosts
+
+Google may refuse an exit IP even though the gemini.google.com page opens from it, so a plain "the site opened" check misses it. Every half hour reporter sends Gemini a short message without an account through every tagged host, the same way a client does, and looks at the answer.
+
+```toml
+[gemini]
+interval_minutes = 30
+exclude = []      # names of hosts to skip
+```
+
+- Without the `[gemini]` block the check is off.
+- After a failure the host is checked again in 5 minutes. The alert fires after two refusals or three failures in a row; the recovery message comes after the first answer.
+- A captcha on the anonymous message only, or an unknown answer, is shown on the dashboard as "unclear": Gemini may still work for signed-in clients, so there is no alert.
+- At most two hosts are checked at once, so that frequent requests from one exit do not trigger a captcha. One check is under 200 KB.
+- The dashboard has a "Gemini through hosts" table in the "Exits and proxies" block. Ask right now: `rwmon gemini` or `rwmon gemini <part of the host name>`.
 
 ### Node servers
 

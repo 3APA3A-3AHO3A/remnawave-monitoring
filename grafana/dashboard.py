@@ -218,7 +218,7 @@ def limit_90(panels):
 
 # ── сам дашборд ──────────────────────────────────────────────
 
-def build(checks=None, servers=False, probes=(), scanners=False):
+def build(checks=None, servers=False, probes=(), scanners=False, gemini=False):
     """checks — [(id, подпись)] проверок маршрутов из config.toml (render.py собирает дашборд
     при ./apply.sh). Без них — WARP и Psiphon, как в готовом JSON репозитория.
     servers — блок «Серверы нод» и колонки диска по node_exporter ([node_exporter] в config.toml).
@@ -864,6 +864,30 @@ def build(checks=None, servers=False, probes=(), scanners=False):
     ], desc='SOCKS и HTTP-аутбаунды из конфиг-профилей, к которым привязаны ноды (proxy-us, proxy-eu…). '
             'reporter раз в минуту подключается к ним с тем же логином, что и ноды, и открывает страницу. '
             'Логин и пароль в метрики не попадают.'))
+    if gemini:
+        # [gemini] в config.toml: числа — reporter/rwmon/gemini.py
+        gemini_map = [{'type': 'value', 'options': {
+            '0': {'text': 'отвечает', 'color': GREEN}, '1': {'text': 'Google отказывает IP', 'color': RED},
+            '2': {'text': 'капча', 'color': 'orange'}, '3': {'text': 'нет ответа', 'color': 'orange'},
+            '4': {'text': 'непонятно', 'color': GREY}}}]
+        exits.append(table('Gemini через хосты', {'h': 12, 'w': 24, 'x': 0, 'y': y + 21}, [
+            target('max by (name) (rwmon_gemini_code)', 'C', instant=True, fmt='table'),
+            target('max by (name, place) (rwmon_gemini_place)', 'P', instant=True, fmt='table'),
+            target('max by (name) (rwmon_gemini_checked_timestamp_seconds) * 1000', 'T', instant=True, fmt='table'),
+        ], [
+            {'id': 'merge', 'options': {}},
+            {'id': 'organize', 'options': {
+                'excludeByName': {'Time': True, 'Value #P': True},
+                'indexByName': {'name': 0, 'Value #C': 1, 'place': 2, 'Value #T': 3},
+                'renameByName': {'name': 'Хост', 'Value #C': 'Gemini', 'place': 'Где Gemini видит выход',
+                                 'Value #T': 'Проверено'}}},
+        ], [
+            by_name('Gemini', mappings=gemini_map, custom__width=190,
+                    custom__cellOptions={'type': 'color-text'}),
+            by_name('Проверено', unit='dateTimeFromNow', custom__width=170),
+        ], desc='reporter отправляет Gemini короткое сообщение без аккаунта через каждый хост. «Непонятно» — '
+                'ответ не доказывает ни работу, ни сбой (например, капча только на анонимное сообщение).',
+            sort=[{'displayName': 'Gemini', 'desc': True}]))
     p.append(row('Выходы и прокси', y, exits))
     y += 1
 

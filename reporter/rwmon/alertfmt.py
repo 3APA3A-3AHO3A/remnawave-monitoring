@@ -15,7 +15,7 @@ CATEGORIES = [
     ('nodes', 'Ноды и хосты', ('-down', '-bypass', '-direct', '-egress', 'clients-dropped',
                                'outbound-no-response', 'node-overload', 'geodata-stale', 'xray-restarts',
                                'node-memory-low', 'node-memory-falling', 'node-oom', 'node-tcp-spike')),
-    ('proxies', 'Выходы и прокси', ('egress-down', 'egress-not-warp', 'proxy-down')),
+    ('proxies', 'Выходы и прокси', ('egress-down', 'egress-not-warp', 'proxy-down', 'gemini-down')),
     ('ru', 'Пробы из РФ', ('probe-down', 'site-down-ru')),
     ('rkn', 'Блокировки РКН', ('rkn-blocked', 'rkn-scan')),
     ('panels', 'Панели', ('panel-metrics', 'panel-slow', 'panel-restart', 'panel-memory',

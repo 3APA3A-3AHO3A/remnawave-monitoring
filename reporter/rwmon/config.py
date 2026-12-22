@@ -173,6 +173,10 @@ class Config:
     proxies_enabled: bool = True
     proxies_interval: int = 60
     proxies_exclude: list = field(default_factory=list)  # теги аутбаундов или адреса host:port
+    # [gemini] — отвечает ли Gemini через каждый хост (gemini.py)
+    gemini_enabled: bool = False
+    gemini_interval: int = 1800                          # секунд между проверками одного хоста
+    gemini_exclude: set = field(default_factory=set)     # названия хостов
     outbound_tags: list = field(default_factory=lambda: ['psiphon-out', 'WARP'])
     repeat_minutes: int = 60        # как часто напоминать о том, что всё ещё не работает
     bad_countries: set = field(default_factory=lambda: {'RU', 'BY'})
@@ -328,6 +332,7 @@ def parse(data, env=os.environ):
 
     sch, chk, al, geo, rep = (data.get(k) or {} for k in ('schedule', 'checks', 'alerts', 'geocheck', 'report'))
     px = data.get('proxies') or {}
+    gm = data.get('gemini')
 
     def num(section, key, default, where, minimum=0, kind=int):
         try:
@@ -369,6 +374,9 @@ def parse(data, env=os.environ):
         proxies_enabled=bool(px.get('enabled', True)),
         proxies_interval=num(px, 'interval', 60, 'proxies', minimum=30),
         proxies_exclude=[str(x) for x in px.get('exclude', [])],
+        gemini_enabled=gm is not None and bool(gm.get('enabled', True)),
+        gemini_interval=60 * num(gm or {}, 'interval_minutes', 30, 'gemini', minimum=10),
+        gemini_exclude={str(x) for x in (gm or {}).get('exclude', [])},
         outbound_tags=[str(t) for t in al.get('outbound_tags', ['psiphon-out', 'WARP'])],
         repeat_minutes=num(al, 'repeat_minutes', 60, 'alerts', minimum=10),
         bad_countries={str(c).upper() for c in geo.get('bad_countries', ['RU', 'BY'])},
