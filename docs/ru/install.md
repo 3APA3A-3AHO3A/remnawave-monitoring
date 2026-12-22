@@ -81,5 +81,5 @@ docker compose exec reporter python -m rwmon check
 ## Что дальше
 
 - [Настройки](configuration.md): что ещё можно включить.
-- [Доступ к Grafana](dashboard.md#доступ-к-grafana): через SSH или на своём домене.
+- [Доступ к Grafana](dashboard.md): через SSH или на своём домене.
 - [Если не работает](troubleshooting.md).

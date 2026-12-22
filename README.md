@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/ru/install.md">🚀 Установка</a> &nbsp;·&nbsp; <a href="docs/ru/README.md">📖 Документация</a> &nbsp;·&nbsp; <a href="docs/ru/troubleshooting.md">🛠 Если не работает</a> &nbsp;·&nbsp; <a href="README.en.md">🇬🇧 English</a>
+  <a href="docs/ru/install.md">🚀 Установка</a> &nbsp;·&nbsp; <a href="https://rw-tools.gitbook.io/remnawave-monitoring/">📖 Документация</a> &nbsp;·&nbsp; <a href="docs/ru/troubleshooting.md">🛠 Если не работает</a> &nbsp;·&nbsp; <a href="README.en.md">🇬🇧 English</a>
 </p>
 
 Мониторинг для администраторов [Remnawave](https://docs.rw). Следит за панелями, нодами и хостами, рисует графики в Grafana и пишет в Telegram, когда что-то сломалось и когда починилось.
@@ -52,6 +52,8 @@ cd /opt/remnawave-monitoring && sudo ./install.sh
 - Все сервисы слушают только `127.0.0.1`. Токены лежат в `config.toml` на вашем сервере, файл читает только владелец.
 
 ## Документация
+
+Удобнее читать на сайте, там меню и поиск: **[rw-tools.gitbook.io/remnawave-monitoring](https://rw-tools.gitbook.io/remnawave-monitoring/)**. Те же страницы в репозитории:
 
 | Страница | О чём |
 |---|---|
