@@ -1,28 +1,123 @@
-# Релиз по тегу vX.Y.Z: текст берётся из раздела «## X.Y.Z» в CHANGELOG.md.
-#   git tag v1.0.0 && git push origin v1.0.0
-# Если релиз уже создан на сайте вручную с текстом — текст не трогаем.
+# Выпуск версии. Версия записана в docker-compose.yml (image: ghcr.io/…/rwmon-…:X.Y.Z).
+# Когда в main появляется версия, для которой ещё нет релиза:
+#   1) образы собираются для amd64 и arm64 и публикуются в ghcr.io;
+#   2) проверяется, что их можно скачать без входа;
+#   3) создаются тег vX.Y.Z и релиз с текстом раздела «## X.Y.Z» из CHANGELOG.md.
+# Сбой на любом шаге: исправить и запустить снова (Re-run failed jobs или Run workflow).
 name: Release
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: [docker-compose.yml]
+  workflow_dispatch:
 
 # права — каждой задаче только свои
 permissions: {}
 
+concurrency: { group: release }
+
+env:
+  REGISTRY: ghcr.io/3apa3a-3aho3a
+
 jobs:
-  release:
+  version:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      contents: write     # создать релиз
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      new: ${{ steps.v.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 's|^ *image:.*/rwmon-xray-checker:\([0-9.]*\)$|\1|p' docker-compose.yml)
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Не нашёл версию в docker-compose.yml"; exit 1; }
+          TAGS=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -qxF "v$V" <<< "$TAGS"; then NEW=false; else NEW=true; fi
+          echo "Версия $V, выпускать: $NEW"
+          echo "version=$V" >> "$GITHUB_OUTPUT"; echo "new=$NEW" >> "$GITHUB_OUTPUT"
 
+  images:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    strategy:
+      matrix:
+        image: [rwmon-reporter, rwmon-xray-checker]
+        arch: [amd64, arm64]
+        include:
+          - { image: rwmon-reporter, dir: reporter }
+          - { image: rwmon-xray-checker, dir: checker }
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ matrix.image }}
+      TAG: ${{ needs.version.outputs.version }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Собрать и отправить
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build --provenance=false \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=${TAG%-*}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            -t "$REGISTRY/$IMAGE:$TAG" "${{ matrix.dir }}"
+          docker push "$REGISTRY/$IMAGE:$TAG"
+
+  publish:
+    needs: [version, images]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Один тег на обе архитектуры
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for i in rwmon-reporter rwmon-xray-checker; do
+            docker buildx imagetools create -t "$REGISTRY/$i:$V" -t "$REGISTRY/$i:latest" \
+              "$REGISTRY/$i:$V-amd64" "$REGISTRY/$i:$V-arm64"
+          done
+          docker logout ghcr.io
+      - name: Образы скачиваются без входа
+        run: |
+          for i in rwmon-reporter rwmon-xray-checker; do
+            for arch in amd64 arm64; do
+              if ! docker pull -q --platform "linux/$arch" "$REGISTRY/$i:$V"; then
+                echo "::error::$i:$V ($arch) не скачивается. Если пакет закрыт, откройте его: https://github.com/users/$GITHUB_REPOSITORY_OWNER/packages/container/$i/settings → Change visibility → Public, затем Re-run failed jobs"
+                exit 1
+              fi
+            done
+          done
+
+  release:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write     # создать тег и релиз
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Текст из CHANGELOG
         run: |
-          V="${GITHUB_REF_NAME#v}"
           awk -v v="$V" '$0 ~ "^## "v" " {f=1; next} /^## / && f {exit} f' CHANGELOG.md > notes.md
           if [ -z "$(tr -d '[:space:]' < notes.md)" ]; then
-            echo "В CHANGELOG.md нет раздела «## $V — …» — добавьте его и перевыпустите тег"; exit 1
+            echo "В CHANGELOG.md нет раздела «## $V — …»"; exit 1
           fi
           {
             echo
@@ -30,36 +125,7 @@ jobs:
             echo '**Обновление:** в папке мониторинга `sudo ./install.sh` (или `git pull && ./apply.sh`). Пробы из РФ: `cd /opt/rwmon-probe/probe && git pull && ./install.sh <IP мониторинга>`.'
           } >> notes.md
           cat notes.md
-
-      - name: Создать релиз
+      - name: Создать тег и релиз
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            BODY=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)
-            if [ -z "$(echo "$BODY" | tr -d '[:space:]')" ]; then gh release edit "$GITHUB_REF_NAME" --notes-file notes.md; fi
-          else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
-          fi
-
-  # Образ xray-checker с патчами для проб из РФ (probe/docker-compose.yml): проба скачивает
-  # готовый, а не собирает Go у себя. На сервере мониторинга образ по-прежнему собирается сам.
-  checker-image:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write     # образ проверки для проб из РФ — ghcr.io
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Собрать и опубликовать ghcr.io/…/rwmon-xray-checker
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          IMAGE="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr 'A-Z' 'a-z')/rwmon-xray-checker"
-          V="${GITHUB_REF_NAME#v}"
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.description=xray-checker с патчами rwmon (пробы из РФ)" \
-            -t "$IMAGE:$V" -t "$IMAGE:latest" checker
-          docker push "$IMAGE:$V"
-          docker push "$IMAGE:latest"
+        run: gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --notes-file notes.md

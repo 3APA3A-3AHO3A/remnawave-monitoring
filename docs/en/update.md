@@ -7,6 +7,16 @@ sudo ./install.sh
 
 The script downloads the new version and restarts the containers. `config.toml`, `.env` and chart history stay. The same by hand: `git pull && ./apply.sh`.
 
+Ready-made images are downloaded from `ghcr.io`; their version matches the project version. If the download fails, `apply.sh` builds them on the server from source. To build them yourself without downloading: `sudo ./install.sh --build` or `./apply.sh --build`.
+
+## Rolling back
+
+```bash
+sudo ./install.sh --version 3.13.0     # any version from the releases page
+```
+
+The settings and chart history stay. Images of the previous version are kept on the server, so rolling back to it takes about a minute. Versions before 3.13.0 are built on the server. To return to the latest one: `sudo ./install.sh`.
+
 ## Commands
 
 ```bash
@@ -33,7 +43,7 @@ If the containers were started after the report time, today's GeoCheck and repor
 - **Prometheus history** is kept for 90 days (`PROMETHEUS_RETENTION`) and no more than 2 GB (`PROMETHEUS_RETENTION_SIZE`) — whichever comes first. Usually it is a few hundred MB.
 - **Container logs** — no more than 30 MB per container (3 files of 10 MB), old ones are removed automatically.
 - **GeoCheck** keeps 60 days of history and one image per node.
-- **Image builds.** `./apply.sh` removes old versions of the images, but the Docker build cache grows. Check it: `docker system df`, clean cache older than a week: `docker builder prune -f --filter until=168h`.
+- **Images.** `./apply.sh` keeps the current and the previous version and removes older ones. If the images were built on the server, there is also the Docker build cache. Check it: `docker system df`, clean cache older than a week: `docker builder prune -f --filter until=168h`.
 
 ## Migrating from the single-panel version
 
@@ -43,8 +53,7 @@ All settings used to live in `.env`. The `migrate` command moves them to `config
 cd /opt/remnawave-monitoring     # your folder
 cp .env .env.bak
 git pull
-docker compose build reporter
-docker run --rm --env-file .env rwmon-reporter:local migrate > config.toml
+docker run --rm --env-file .env ghcr.io/3apa3a-3aho3a/rwmon-reporter:latest migrate > config.toml
 chmod 600 config.toml
 nano config.toml        # review; add a second panel if needed
 ./apply.sh

@@ -48,30 +48,81 @@ jobs:
           grep '^rwmon_egress_timestamp_seconds' metrics.txt
           sudo ./node/install.sh --uninstall
           test ! -e /etc/cron.d/rwmon-egress
-      - name: Мониторинг запускается с config.example.toml
+      - name: Мониторинг запускается с config.example.toml, образы собираются на месте
         run: |
-          git switch -q -c ci && git clone -q . "$RUNNER_TEMP/monitoring" && cd "$RUNNER_TEMP/monitoring"
+          git switch -q -C main && git clone -q . "$RUNNER_TEMP/monitoring" && cd "$RUNNER_TEMP/monitoring"
+          # свой пустой реестр вместо ghcr.io: проверяем код этой ветки, а не выпущенные образы
+          git config user.name ci && git config user.email ci@example.com
+          sed -i 's#ghcr.io/3apa3a-3aho3a/#localhost:5000/#' docker-compose.yml
+          git commit -qam "ci: свой реестр" && git tag v0.0.1
           sed -e 's/^bot_token = ""/bot_token = "1:x"/' -e 's/^chat_id = ""/chat_id = "1"/' \
               -e 's/^api_token = ""/api_token = "x"/' config.example.toml > config.toml
           printf 'GRAFANA_ADMIN_USER=ci\nGRAFANA_ADMIN_PASSWORD=ci-password\n' > .env
           # config.toml уже есть — это путь обновления: настройки должны остаться прежними
           sha256sum config.toml .env > before.txt
+          # реестра ещё нет — образы собираются на месте
           sudo ./install.sh > install.log 2>&1 || { tail -50 install.log; exit 1; }
           sha256sum -c before.txt
           grep 'Обновлено' install.log
+          test "$(grep -c 'собираю на этом сервере' install.log)" = 2
           for s in config:exited prometheus:running grafana:running reporter:running checker:running; do
             state=$(docker inspect -f '{{.State.Status}}' "rwmon-${s%%:*}")
             echo "${s%%:*}: $state"; test "$state" = "${s##*:}"
           done
           curl -fsS --retry 10 --retry-all-errors --retry-delay 3 http://127.0.0.1:3300/api/health
           sudo docker compose exec -T reporter python -m rwmon ports
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          docker image ls
+      - name: Готовые образы скачиваются, версия меняется туда и обратно
+        run: |
+          cd "$RUNNER_TEMP/monitoring"
+          V=$(sed -n 's/.*rwmon-xray-checker://p' docker-compose.yml)
+          docker run -d --name registry -p 127.0.0.1:5000:5000 registry:3
+          sleep 3
+          for i in rwmon-reporter rwmon-xray-checker; do
+            docker tag "localhost:5000/$i:$V" "localhost:5000/$i:99.0.0"
+            docker push -q "localhost:5000/$i:$V"; docker push -q "localhost:5000/$i:99.0.0"
+            docker rmi -f "localhost:5000/$i:$V" "localhost:5000/$i:99.0.0"
+          done
+          version() {   # какая версия работает
+            for c in reporter checker; do
+              image=$(docker inspect -f '{{.Config.Image}}' "rwmon-$c"); echo "$c: $image"
+              test "${image##*:}" = "$1"; test "$(docker inspect -f '{{.State.Status}}' "rwmon-$c")" = running
+            done
+          }
+          sudo ./apply.sh | tee apply.log
+          test "$(grep -c '^Скачан ' apply.log)" = 2; version "$V"
+          # новая версия
+          sed -i "s#\(localhost:5000/.*\):$V#\1:99.0.0#" docker-compose.yml && git commit -qam "ci: новая версия"
+          sudo ./apply.sh; version 99.0.0
+          # откат работает и без реестра: прошлый образ остался на сервере
+          docker rm -f registry
+          sudo ./install.sh --version 0.0.1 > back.log 2>&1 || { tail -50 back.log; exit 1; }
+          version "$V"
+          sudo ./install.sh > again.log 2>&1 || { tail -50 again.log; exit 1; }
+          version 99.0.0
+          sha256sum -c before.txt
 
+  # образы, которые публикует release.yml: собираются на обеих архитектурах
   checker:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Образ xray-checker с патчами собирается
-        run: docker build -t rwmon-xray-checker:ci checker
+      - name: Образы собираются, настройки в них не попадают
+        run: |
+          for d in . reporter reporter/rwmon checker; do echo ci-secret > "$d/config.toml"; echo ci-secret > "$d/.env"; done
+          docker build -t rwmon-reporter:ci reporter
+          docker build -t rwmon-xray-checker:ci checker
+          for i in rwmon-reporter rwmon-xray-checker; do
+            c=$(docker create "$i:ci"); docker export "$c" > fs.tar; docker rm "$c" >/dev/null
+            tar -tf fs.tar > files.txt; test -s files.txt
+            if grep -E '(^|/)(config\.toml|\.env)$' files.txt || grep -aq ci-secret fs.tar; then echo "В образ $i попали настройки"; exit 1; fi
+          done
+          docker run --rm --entrypoint python rwmon-reporter:ci -c 'import rwmon.setup'
+          docker run --rm --entrypoint /usr/bin/xray-checker rwmon-xray-checker:ci --help >/dev/null
       - name: Тесты xray-checker с патчами
         run: |
           docker build --target builder -t rwmon-xray-checker:builder checker

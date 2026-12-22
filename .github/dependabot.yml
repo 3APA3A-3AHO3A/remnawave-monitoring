@@ -9,6 +9,10 @@ updates:
     directories: ["/", "/probe"]
     schedule:
       interval: weekly
+    ignore:
+      # свои образы: их версия — версия проекта
+      - dependency-name: "3apa3a-3aho3a/*"
+      - dependency-name: "ghcr.io/3apa3a-3aho3a/*"
     groups:
       images:
         update-types: ["minor", "patch"]

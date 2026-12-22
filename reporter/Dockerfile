@@ -8,6 +8,8 @@ FROM python:3.15-alpine
 # ([checks] ru_port, HTTPS с паролем пробы), и только если в config.toml есть [[probe]].
 RUN apk upgrade --no-cache && apk add --no-cache tzdata openssl && pip uninstall -y pip && \
     rm -rf /usr/local/lib/python3*/ensurepip /root/.cache
+# по этой метке apply.sh находит старые версии образа
+LABEL rwmon="1"
 WORKDIR /app
 COPY rwmon ./rwmon
 ENV PYTHONUNBUFFERED=1 TZ=UTC
