@@ -16,6 +16,10 @@ cdn_block («CDN Блок 16–20») — не блокировка адреса:
 
 Блокировкой считаем, когда её видят хотя бы MIN_BAD сканеров: одиночный вердикт бывает
 ложным (сканер в сети с кривым DNS или упавшим маршрутом).
+
+Домен, который стоит у хостов только в SNI (sni_only), — особый случай: клиент подключается к IP
+ноды, а не к серверу домена. tspu_block у него значит «не открывается IP сайта» (например, IP
+Cloudflare) и клиентов не касается — это справка. Тревога — только по SNI и подмене DNS.
 """
 import json
 import os
@@ -56,12 +60,17 @@ def load(cfg):
     return data
 
 
+def bad_kinds(sni_only):
+    """Какие вердикты — блокировка: у домена только из SNI обрыв TCP до его IP не считается."""
+    return [v for v in BAD if not (sni_only and v == 'tspu_block')]
+
+
 def normalize(x):
     """Итог по сохранённому разбору «у кого какой вердикт»: блокировка — только виды из BAD.
     Нужен для измерений, сохранённых, когда cdn_block ещё считался блокировкой."""
     by = x.get('by') or {}
     who = set()
-    for v in BAD:
+    for v in bad_kinds(x.get('sni_only')):
         who.update(by.get(v) or [])
     cdn = set(by.get('cdn_block') or [])
     if x.get('v') != 2:              # раньше «только cdn_block» не шёл в «открывают»
@@ -201,9 +210,10 @@ def facts(d):
     return out
 
 
-def summarize(raw):
+def summarize(raw, sni_only=False):
     """Ответы сканеров → итог: сколько ok, у кого какая блокировка."""
     res = raw.get('results') or []
+    bad = bad_kinds(sni_only)
     by = {}
     ok = uncertain = 0
     for r in res:
@@ -217,17 +227,17 @@ def summarize(raw):
                 ok += 1
             else:
                 uncertain += 1
-    bad_n = sum(1 for r in res if any(v in BAD for v in r['verdicts']))
+    bad_n = sum(1 for r in res if any(v in bad for v in r['verdicts']))
     cdn_n = sum(1 for r in res if 'cdn_block' in r['verdicts'])
     # у кого блок и что именно видно — для «Подробнее» в боте
     scanners = sorted(({'who': r['provider'] + (f' ({r["region"]})' if r['region'] else ''),
                         'asn': r.get('asn', ''),
                         'verdicts': [v for v in r['verdicts'] if v in BAD],
                         'facts': [f for f in r.get('facts') or [] if not f.startswith('CDN')]}
-                       for r in res if any(v in BAD for v in r['verdicts'])), key=lambda x: x['who'])
+                       for r in res if any(v in bad for v in r['verdicts'])), key=lambda x: x['who'])
     return {'answered': len(res), 'online': raw.get('online', 0), 'ok': ok, 'uncertain': uncertain,
             'bad': bad_n, 'cdn': cdn_n, 'by': {k: sorted(set(v)) for k, v in by.items()},
-            'scanners': scanners, 'blocked': bad_n >= MIN_BAD, 'v': 2}
+            'scanners': scanners, 'blocked': bad_n >= MIN_BAD, 'sni_only': bool(sni_only), 'v': 2}
 
 
 def since(prev, s, ts):
@@ -239,26 +249,35 @@ def since(prev, s, ts):
 def why(item):
     """«ТСПУ: МТС (Москва), Билайн; по SNI: …» — для алерта и сводки."""
     parts = []
-    for v in BAD:
+    for v in bad_kinds(item.get('sni_only')):
         who = (item.get('by') or {}).get(v)
         if who:
             parts.append(f'{BAD[v]}: ' + ', '.join(who[:4]) + (f' и ещё {len(who) - 4}' if len(who) > 4 else ''))
     return '; '.join(parts)
 
 
+def site_ip(item):
+    """У каких сканеров не открывается IP сайта домена, который нужен только в SNI."""
+    return ((item.get('by') or {}).get('tspu_block') or []) if item.get('sni_only') else []
+
+
 def note(item):
-    """«CDN 16–20 КБ у 8: …» — справка к таблице; не блокировка адреса."""
-    who = (item.get('by') or {}).get('cdn_block') or []
-    if not who:
-        return ''
-    return (f'{NOTE["cdn_block"]} у {len(who)} (не блокировка: у провайдера режутся зарубежные CDN): '
-            + ', '.join(who[:4]) + (f' и ещё {len(who) - 4}' if len(who) > 4 else ''))
+    """«CDN 16–20 КБ у 8: …», «IP сайта не открывается у 2: …» — справка к таблице, не блокировка."""
+    parts = []
+    for title, who in (
+            ('IP сайта не открывается у {} (домен только в SNI, клиенты на этот IP не ходят)', site_ip(item)),
+            (NOTE['cdn_block'] + ' у {} (не блокировка: у провайдера режутся зарубежные CDN)',
+             (item.get('by') or {}).get('cdn_block') or [])):
+        if who:
+            parts.append(title.format(len(who)) + ': ' + ', '.join(who[:4])
+                         + (f' и ещё {len(who) - 4}' if len(who) > 4 else ''))
+    return '; '.join(parts)
 
 
 def kinds(item):
     """Только виды блокировки («ТСПУ, по SNI») — для метки алерта: список провайдеров меняется
     от проверки к проверке, и в метке он плодил бы ложные «восстановилось/снова упало»."""
-    return ', '.join(BAD[v] for v in BAD if (item.get('by') or {}).get(v))
+    return ', '.join(BAD[v] for v in bad_kinds(item.get('sni_only')) if (item.get('by') or {}).get(v))
 
 
 def set_urgent(urgent):
@@ -305,6 +324,10 @@ def step(cfg, clients, data, probe_fn=None):
                   and (v.get('kind') == 'domain' or time.time() - v.get('ts', 0) > 86400))]:
         items.pop(k)
     names = {t['target']: t for t in tgts}
+    for k, x in items.items():                     # домен стал (перестал быть) только в SNI — итог сразу
+        if k in names and bool(x.get('sni_only')) != bool(names[k].get('sni_only')):
+            x['sni_only'] = bool(names[k].get('sni_only'))
+            normalize(x)
     t = urgent_pick(items)
     if t and t['target'] in names:                 # адрес и так в списке — его подпись и вид
         t = dict(names[t['target']], urgent=True)
@@ -323,7 +346,7 @@ def step(cfg, clients, data, probe_fn=None):
             return BACKOFF_MAX
         raise
     data['backoff'] = 0
-    s = summarize(raw)
+    s = summarize(raw, t.get('sni_only'))
     if not s['answered']:
         log('scan', f'{t["target"]}: ни один сканер не ответил')
         return interval
@@ -333,7 +356,7 @@ def step(cfg, clients, data, probe_fn=None):
     log('scan', ('вне очереди (не открывается из РФ) ' if t.get('urgent') else '')
                 + f'{t["target"]}: ответили {s["answered"]} из {s["online"]}, ok {s["ok"]}'
                 + (f', блокировка: {why(s)}' if s['bad'] else '')
-                + (f', {NOTE["cdn_block"]} у {s["cdn"]}' if s['cdn'] else ''))
+                + (f', {note(s)}' if note(s) else ''))
     return interval
 
 
@@ -388,14 +411,18 @@ def telegram_section(data):
     if not items:
         return []
     day = [x for x in items.values() if time.time() - x.get('ts', 0) <= 86400]
-    blocked = sorted((x for x in items.values() if x.get('blocked')), key=lambda x: x['name'])
+    blocked = sorted(((k, x) for k, x in items.items() if x.get('blocked')), key=lambda kx: (kx[1]['name'], kx[0]))
     lines = ['', '<b>📡 Сканеры в сетях РФ</b> (cheburcheck)']
-    for x in blocked:
+    for target, x in blocked:
         kind = 'нода' if x.get('kind') == 'node' else 'домен'
-        lines.append(f'• {kind} {esc(x["name"])}: блокируют {x["bad"]} из {x["answered"]} — {esc(why(x))}')
+        ip = f' <code>{esc(target)}</code>' if x['name'] != target else ''   # у ноды бывает несколько IP
+        lines.append(f'• {kind} {esc(x["name"])}{ip}: блокируют {x["bad"]} из {x["answered"]} — {esc(why(x))}')
     if not blocked:
         lines.append(f'• блокировок не видят, адресов: {len(items)}'
                      + (f' (за сутки проверено {len(day)})' if len(day) != len(items) else ''))
     elif len(day) != len(items):
         lines.append(f'<i>за сутки проверено {len(day)} из {len(items)} адресов</i>')
+    closed = sorted(k for k, x in items.items() if len(site_ip(x)) >= MIN_BAD)
+    if closed:
+        lines.append(f'<i>не открывается IP сайта, на клиентов не влияет (домен только в SNI): {esc(", ".join(closed))}</i>')
     return lines
