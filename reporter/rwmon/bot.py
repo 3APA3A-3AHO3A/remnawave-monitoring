@@ -31,7 +31,15 @@ COMMANDS = [('status', 'Что сейчас с серверами'), ('mutes', '
             ('settings', 'Настройки уведомлений'), ('work', 'Режим работ: алерты без звука на 1 час')]
 WORK_MINUTES = 60                  # режим работ — на час, продлевается кнопкой
 KEEP_WORK = 7 * 86400              # сколько помнить окна работ (для сводки)
+RESEND_EVERY = 30                  # Telegram недоступен — пробуем снова через столько секунд
+LATE = 180                         # опоздало больше — помечаем в сообщении
 RESTART_UID = 'rwmon-panel-restart'
+
+
+def refused(e):
+    """Telegram ответил, что в этот чат сообщение не попадёт (чата нет, бота убрали, текст
+    не подошёл): повторять бесполезно. Остальное — временное."""
+    return isinstance(e, ApiError) and any(f'HTTP {c}:' in str(e) for c in (400, 403, 404))
 
 
 def _mute_label(minutes):
@@ -55,6 +63,8 @@ class Api:
             res = json.loads(_open(req, timeout))
         except ApiError as e:
             raise ApiError(str(e).replace(self.base, 'telegram/')) from None
+        except ValueError:
+            raise ApiError(f'telegram/{method} → нет ответа: пришёл не JSON') from None
         if not res.get('ok'):
             raise ApiError(f'Telegram {method}: {res.get("description")}')
         return res['result']
@@ -101,8 +111,12 @@ class Bot:
         self.prom = prom or Prometheus(cfg.prometheus_url)
         self.path = f'{cfg.data_dir}/bot.json'
         self.lock = threading.RLock()
+        self.sending = threading.Lock()   # отправляет один поток: порядок сообщений
+        self.wake = threading.Event()
+        self.sender = None                # поток отправки; без него (в тестах) — сразу
         self.state = read_json(self.path, {})
-        for k, v in (('settings', {}), ('mutes', []), ('msgs', {}), ('firing', {}), ('last', {}), ('work', [])):
+        for k, v in (('settings', {}), ('mutes', []), ('msgs', {}), ('firing', {}), ('last', {}), ('work', []),
+                     ('pending', [])):
             self.state.setdefault(k, v)
         self.username = ''
         self.rule_uid = self._rule_uids()
@@ -123,7 +137,11 @@ class Bot:
             self.state['mutes'] = [m for m in self.state['mutes'] if not m['until'] or m['until'] > now]
             self.state['msgs'] = {k: v for k, v in self.state['msgs'].items() if now - v['at'] < KEEP_MESSAGES}
             self.state['work'] = [w for w in self.state['work'] if now - w[1] < KEEP_WORK]
-            write_json(self.path, self.state)
+            self.state['pending'] = [p for p in self.state['pending'] if p['gid'] in self.state['msgs']]
+            try:
+                write_json(self.path, self.state)
+            except OSError as e:          # диск полон — алерты всё равно должны уходить
+                log('bot', f'состояние бота не записалось: {e}')
 
     @property
     def settings(self):
@@ -257,15 +275,63 @@ class Bot:
                 if len(upd) == len({(a.get('labels') or {}).get('panel') for a in firing}):
                     msg['updated'] = upd     # все перезапуски — обновления: сообщаем тихо
                     silent = True
+            msg['silent'] = silent
             self.state['msgs'][gid] = msg
-            body, rows = self.render_alert(gid)
-            for chat, topic in self.chats():
-                try:
-                    mid, mode = self.api.send(chat, topic, body, rows, silent)
-                    msg['copies'].append([chat, mid, mode])
-                except Exception as e:
-                    log('bot', f'не отправилось в чат {chat}: {e}')
+            self.state['pending'] += [{'gid': gid, 'chat': chat, 'topic': topic} for chat, topic in self.chats()]
             self.save()
+        # Grafana ждёт ответа недолго, поэтому шлёт отдельный поток. Очередь на диске:
+        # Telegram недоступен или reporter перезапустили — сообщение уйдёт позже.
+        if self.sender:
+            self.wake.set()
+        else:
+            self.flush()
+
+    def flush(self):
+        """Отправить всё из очереди. Чат, до которого не достучались, ждёт следующего раза,
+        порядок сообщений в нём не меняется. Возвращает, осталось ли что-то."""
+        with self.sending:
+            stuck = set()
+            while True:
+                with self.lock:
+                    p = next((p for p in self.state['pending'] if (p['chat'], p['topic']) not in stuck), None)
+                    if p is None:
+                        return bool(self.state['pending'])
+                    msg = self.state['msgs'].get(p['gid'])
+                    if msg is None:
+                        self.state['pending'].remove(p)
+                        continue
+                    if time.time() - msg['at'] > LATE:
+                        msg['late'] = True
+                    body, rows = self.render_alert(p['gid'])
+                try:
+                    mid, mode = self.api.send(p['chat'], p['topic'], body, rows, msg.get('silent', False))
+                except Exception as e:
+                    if not refused(e):
+                        log('bot', f'не отправилось в чат {p["chat"]}, повторю: {e}')
+                        stuck.add((p['chat'], p['topic']))
+                        continue
+                    log('bot', f'чат {p["chat"]} не принял сообщение: {e}')
+                else:
+                    with self.lock:
+                        msg['copies'].append([p['chat'], mid, mode])
+                with self.lock:
+                    if p in self.state['pending']:
+                        self.state['pending'].remove(p)
+                    self.save()
+
+    def send_forever(self):
+        left = bool(self.state['pending'])
+        while True:
+            if not left:
+                self.wake.wait()
+            self.wake.clear()
+            try:
+                left = self.flush()
+            except Exception as e:
+                log('bot', f'ошибка отправки: {e!r}')
+                left = True
+            if left:
+                self.wake.wait(RESEND_EVERY)
 
     def _grafana_url(self, alerts):
         url = (alerts[0].get('generatorURL') or '') if alerts else ''
@@ -278,6 +344,9 @@ class Bot:
             return ''.join(f'<p>🔄 Панель {esc(titles.get(pid, pid))} обновлена до {esc(v)} — перезапуск ожидаемый</p>'
                            for pid, v in msg['updated'].items()), []
         body = F.alert_body(msg['firing'], msg['resolved'], self.cfg.multi)
+        if msg.get('late'):
+            body = (f'<p>⏳ <i>Сообщение от {F.tg_time(msg["at"], "t")}: '
+                    'раньше Telegram был недоступен</i></p>') + body
         if msg.get('work'):
             body = '<p>🛠 <i>Идут работы</i></p>' + body
         if not msg['firing']:
@@ -605,7 +674,7 @@ class Bot:
                 if offset:
                     params['offset'] = offset
                 updates = self.api.call('getUpdates', params, timeout=70)
-            except ApiError as e:
+            except Exception as e:           # не только ApiError: поток кнопок не должен умирать
                 if 'Conflict' in str(e) or '409' in str(e):
                     log('bot', 'этого бота слушает кто-то ещё (другой сервис или копия reporter) — '
                                'кнопки не будут работать; нужен отдельный бот')
@@ -627,6 +696,8 @@ class Bot:
                     log('bot', f'ошибка при обработке нажатия: {e}')
 
     def start(self):
+        self.sender = threading.Thread(target=self.send_forever, daemon=True)
+        self.sender.start()
         threading.Thread(target=self.poll_forever, daemon=True).start()
 
 

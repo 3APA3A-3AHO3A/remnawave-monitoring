@@ -7,7 +7,10 @@
 # Сертификат мониторинга самоподписанный: проверяется его ключ (MON_PIN), запомненный
 # при установке, поэтому подменить сервер мониторинга нельзя.
 set -u
-apk add --no-cache curl >/dev/null 2>&1 || true
+until command -v curl >/dev/null || apk add --no-cache curl >/dev/null 2>&1; do
+  echo "$(date -u '+%F %T') curl не установился, повтор через минуту"
+  sleep 60
+done
 PASS=$(cat /secret/password)
 LIST=/links/ru-hosts.json
 # пока списка нет — заглушка: xray-checker с пустым списком не запускается

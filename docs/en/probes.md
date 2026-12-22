@@ -12,7 +12,7 @@ A host works if it opens for a client in Russia. That is what is checked: **prob
 | node not responding | — | — | does not open |
 | entry or blocking | does not open | cannot be checked from abroad* | opens |
 
-\* An entry that has not opened from the monitoring server even once a day (for example, a relay that UDP from abroad does not reach) cannot tell a failure from a block — the verdict says so.
+\* An entry that has not opened from the monitoring server even once in 30 days (for example, a relay that UDP from abroad does not reach) cannot tell a failure from a block — the verdict says so.
 
 - Hosts that lead to the probe's own server (nodes in Russia that host probes) are not checked from Russia: the monitoring server checks them.
 - If probes are silent, the verdict uses those that are connected, and if all are silent — the monitoring server only. That fires the "Probe from Russia is silent" alert.
@@ -39,5 +39,5 @@ The script creates the probe's certificate and password, remembers the monitorin
 How it works: once a minute the probe's agent takes the host list from the monitoring and sends its check results (HTTPS, the probe's password). The monitoring's Prometheus calls the probe only for websites (blackbox exporter).
 
 - Probe log: `cd /opt/rwmon-probe/probe && docker compose logs -f agent checker`.
-- Update a probe: `cd /opt/rwmon-probe && git pull && cd probe && sudo ./install.sh <monitoring server IP>`.
+- Update a probe: `cd /opt/rwmon-probe && git pull && cd probe && sudo ./install.sh <monitoring server IP>`. The ports and your own lines in `.env` stay as they were.
 - There can be several probes — the more different networks, the fewer false alarms.

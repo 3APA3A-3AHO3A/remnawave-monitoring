@@ -15,7 +15,7 @@ Ready-made images are downloaded from `ghcr.io`; their version matches the proje
 sudo ./install.sh --version 3.13.0     # any version from the releases page
 ```
 
-The settings and chart history stay. Images of the previous version are kept on the server, so rolling back to it takes about a minute. Versions before 3.13.0 are built on the server. To return to the latest one: `sudo ./install.sh`.
+The settings and chart history stay. Images of the previous version are kept on the server, so rolling back to it takes about a minute. Versions before 3.13.0 are built on the server. To return to the latest one: `sudo ./install.sh`, or from versions before 3.13.0: `curl -fsSL https://raw.githubusercontent.com/3APA3A-3AHO3A/remnawave-monitoring/main/install.sh | sudo bash`.
 
 ## Commands
 

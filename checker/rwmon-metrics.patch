@@ -1,9 +1,9 @@
 diff --git a/checker/checker.go b/checker/checker.go
-index 5a8a062..74e01f0 100644
+index 568f1a6..624b8a1 100644
 --- a/checker/checker.go
 +++ b/checker/checker.go
-@@ -4,11 +4,13 @@ import (
- 	"context"
+@@ -5,11 +5,13 @@ import (
+ 	"encoding/json"
  	"fmt"
  	"io"
 +	"net"
@@ -16,7 +16,7 @@ index 5a8a062..74e01f0 100644
  	"sync"
  	"time"
  
-@@ -43,6 +45,8 @@ type proxyResult struct {
+@@ -44,6 +46,8 @@ type proxyResult struct {
  	status    bool
  	latency   time.Duration
  	lastCheck time.Time
@@ -25,7 +25,7 @@ index 5a8a062..74e01f0 100644
  }
  
  func NewProxyChecker(proxies []*models.ProxyConfig, startPort int, ipCheckURL string, ipCheckTimeout int, genMethodURL string, downloadURL string, downloadTimeout int, downloadMinSize int64, checkMethod string, checkConcurrency int) *ProxyChecker {
-@@ -117,16 +121,22 @@ func (pc *ProxyChecker) checkProxyInternal(proxy *models.ProxyConfig) {
+@@ -128,16 +132,22 @@ func (pc *ProxyChecker) checkProxyInternal(proxy *models.ProxyConfig) {
  	}
  
  	metricKey := proxyMetricKey(proxy)
@@ -49,7 +49,7 @@ index 5a8a062..74e01f0 100644
  		storeResult(false, 0)
  	}
  
-@@ -134,7 +144,7 @@ func (pc *ProxyChecker) checkProxyInternal(proxy *models.ProxyConfig) {
+@@ -145,7 +155,7 @@ func (pc *ProxyChecker) checkProxyInternal(proxy *models.ProxyConfig) {
  	proxyURLParsed, err := url.Parse(proxyURL)
  	if err != nil {
  		logger.Error("Error parsing proxy URL %s: %v", proxyURL, err)
@@ -58,7 +58,7 @@ index 5a8a062..74e01f0 100644
  
  		return
  	}
-@@ -157,7 +167,7 @@ func (pc *ProxyChecker) checkProxyInternal(proxy *models.ProxyConfig) {
+@@ -168,7 +178,7 @@ func (pc *ProxyChecker) checkProxyInternal(proxy *models.ProxyConfig) {
  	attempts, retryDelay := checkAttempts()
  	for attempt := 1; attempt <= attempts; attempt++ {
  		if pc.checkMethod == "ip" {
@@ -67,7 +67,7 @@ index 5a8a062..74e01f0 100644
  		} else if pc.checkMethod == "status" {
  			checkSuccess, logMessage, latency, checkErr = pc.checkByGen(client)
  		} else if pc.checkMethod == "download" {
-@@ -179,21 +189,25 @@ func (pc *ProxyChecker) checkProxyInternal(proxy *models.ProxyConfig) {
+@@ -190,21 +200,25 @@ func (pc *ProxyChecker) checkProxyInternal(proxy *models.ProxyConfig) {
  
  	if checkErr != nil {
  		logger.Error("%s | %v", proxy.Name, checkErr)
@@ -96,7 +96,7 @@ index 5a8a062..74e01f0 100644
  	req, err := http.NewRequest("GET", pc.ipCheck, nil)
  	if err != nil {
  		return false, "", 0, err
-@@ -220,6 +234,9 @@ func (pc *ProxyChecker) checkByIP(client *http.Client) (bool, string, time.Durat
+@@ -231,6 +245,9 @@ func (pc *ProxyChecker) checkByIP(client *http.Client) (bool, string, time.Durat
  	}
  
  	proxyIP := string(body)
@@ -106,7 +106,16 @@ index 5a8a062..74e01f0 100644
  	logMessage := fmt.Sprintf("Source IP: %s | Proxy IP: %s", pc.currentIP, proxyIP)
  	return proxyIP != pc.currentIP, logMessage, ttfb, nil
  }
-@@ -376,6 +393,8 @@ func (pc *ProxyChecker) MetricsSnapshot() []metrics.ProxyMetric {
+@@ -311,7 +328,7 @@ func (pc *ProxyChecker) checkByDownload(client *http.Client) (bool, string, time
+ 			break
+ 		}
+ 		if err != nil {
+-			return false, fmt.Sprintf("Download error after %d bytes: %v", totalBytes, err), ttfb, nil
++			return false, "", ttfb, fmt.Errorf("download error after %d bytes: %w", totalBytes, err)
+ 		}
+ 	}
+ 
+@@ -414,6 +431,8 @@ func (pc *ProxyChecker) MetricsSnapshot() []metrics.ProxyMetric {
  			CustomLabels: proxy.MetricsLabels,
  			Online:       r.status,
  			LatencyMs:    float64(r.latency.Milliseconds()),
@@ -173,10 +182,10 @@ index 0000000..75aab2d
 +}
 diff --git a/checker/errcode_test.go b/checker/errcode_test.go
 new file mode 100644
-index 0000000..afcbc44
+index 0000000..4231305
 --- /dev/null
 +++ b/checker/errcode_test.go
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,60 @@
 +package checker
 +
 +import (
@@ -184,8 +193,38 @@ index 0000000..afcbc44
 +	"errors"
 +	"fmt"
 +	"io"
++	"net"
++	"net/http"
 +	"testing"
 +)
++
++// rwmon: обрыв посреди загрузки — это обрыв или таймаут, а не «ответ не тот»
++func TestDownloadInterrupted(t *testing.T) {
++	for want, end := range map[int]func(net.Conn){
++		ErrTimeout: func(c net.Conn) { io.Copy(io.Discard, c) },
++		ErrClosed:  func(c net.Conn) { c.Close() },
++	} {
++		l, err := net.Listen("tcp", "127.0.0.1:0")
++		if err != nil {
++			t.Fatal(err)
++		}
++		go func() {
++			c, err := l.Accept()
++			if err != nil {
++				return
++			}
++			c.Read(make([]byte, 4096))
++			io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\npartial")
++			end(c)
++		}()
++		pc := &ProxyChecker{downloadURL: "http://" + l.Addr().String(), downloadTimeout: 1, downloadMinSize: 50000}
++		ok, _, _, err := pc.checkByDownload(&http.Client{Transport: &http.Transport{DisableKeepAlives: true}})
++		l.Close()
++		if ok || ErrorCode(err) != want {
++			t.Errorf("ok=%v err=%v: code %d, want %d", ok, err, ErrorCode(err), want)
++		}
++	}
++}
 +
 +// rwmon: ошибки запроса через прокси сводятся к причинам
 +func TestErrorCode(t *testing.T) {

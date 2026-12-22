@@ -27,6 +27,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           LATEST=$(gh api repos/kutovoys/xray-checker/releases/latest --jq .tag_name)
+          # тег чужого репозитория дальше попадает в команды и в имя ветки — пускаем только vX.Y.Z
+          [[ "$LATEST" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || { echo "Неожиданный тег, пропускаем"; echo "update=false" >> "$GITHUB_OUTPUT"; exit 0; }
           CURRENT=$(sed -n 's/^ARG XC_VERSION=//p' checker/Dockerfile)
           echo "xray-checker: последний $LATEST, у нас $CURRENT"
           echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
@@ -46,16 +48,18 @@ jobs:
         id: build
         if: steps.v.outputs.update == 'true'
         continue-on-error: true
+        env:
+          V: ${{ steps.v.outputs.latest }}
         run: |
-          docker build --build-arg XC_VERSION=${{ steps.v.outputs.latest }} -t rwmon-xray-checker:check checker 2>&1 | tee build.log
+          docker build --build-arg XC_VERSION="$V" -t rwmon-xray-checker:check checker 2>&1 | tee build.log
           exit ${PIPESTATUS[0]}
 
       - name: Открыть Pull Request
         if: steps.v.outputs.update == 'true' && steps.build.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.latest }}
         run: |
-          V=${{ steps.v.outputs.latest }}
           sed -i "s/^ARG XC_VERSION=.*/ARG XC_VERSION=$V/" checker/Dockerfile
           sed -i "1s/xray-checker v[0-9.]*/xray-checker $V/" checker/Dockerfile
           git config user.name "github-actions[bot]"
@@ -82,8 +86,8 @@ jobs:
         if: steps.v.outputs.update == 'true' && steps.build.outcome != 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.latest }}
         run: |
-          V=${{ steps.v.outputs.latest }}
           {
             echo "Вышел xray-checker **$V** ([релиз](https://github.com/kutovoys/xray-checker/releases/tag/$V)), но образ с нашими патчами не собрался."
             echo

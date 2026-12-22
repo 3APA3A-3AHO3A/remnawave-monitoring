@@ -38,6 +38,7 @@ MIN_BAD = 2                 # столько сканеров должны ви�
 STREAM_TIMEOUT = 150        # сколько ждём событие done, секунд
 BACKOFF_MAX = 6 * 3600
 KEEP = 3 * 86400            # результаты старше не показываем: адрес, видимо, убрали из проверок
+RETRY = 1800                # срочный адрес, который не удалось проверить, — снова через столько
 CACHE = 3 * 3600            # столько cheburcheck хранит измерение: внеочередная проверка раньше
                             # вернула бы тот же сохранённый ответ
 URGENT = {}                 # {IP: имя хоста} — не открываются из РФ; ставит exporter
@@ -291,22 +292,27 @@ def set_urgent(urgent):
         WAKE.set()
 
 
-def urgent_pick(items):
-    """Срочный адрес, если есть: не проверявшийся сканерами дольше CACHE."""
+def urgent_pick(items, tried=None):
+    """Срочный адрес, если есть: не проверявшийся сканерами дольше CACHE. tried — {адрес: время}
+    неудачных попыток: после такой берём другой адрес, а к этому вернёмся через RETRY."""
+    tried = tried or {}
     with _lock:
         cand = [(ip, name) for ip, name in URGENT.items()
-                if time.time() - items.get(ip, {}).get('ts', 0) > CACHE]
+                if time.time() - items.get(ip, {}).get('ts', 0) > CACHE
+                and time.time() - tried.get(ip, 0) > RETRY]
     if not cand:
         return None
     ip, name = min(cand, key=lambda x: items.get(x[0], {}).get('ts', 0))
     return {'target': ip, 'kind': 'node', 'name': name, 'urgent': True}
 
 
-def pick(tgts, items):
-    """Следующий адрес: тот, что не проверяли дольше всех (новые — первыми)."""
+def pick(tgts, items, tried=None):
+    """Следующий адрес: тот, что не проверяли дольше всех (новые — первыми). Неудачная попытка
+    тоже считается, иначе адрес с ошибкой выбирался бы снова и снова."""
+    tried = tried or {}
     if not tgts:
         return None
-    return min(tgts, key=lambda t: (items.get(t['target'], {}).get('ts', 0), t['target']))
+    return min(tgts, key=lambda t: (max(items.get(t['target'], {}).get('ts', 0), tried.get(t['target'], 0)), t['target']))
 
 
 def step(cfg, clients, data, probe_fn=None):
@@ -328,10 +334,11 @@ def step(cfg, clients, data, probe_fn=None):
         if k in names and bool(x.get('sni_only')) != bool(names[k].get('sni_only')):
             x['sni_only'] = bool(names[k].get('sni_only'))
             normalize(x)
-    t = urgent_pick(items)
+    tried = data['tried'] = {k: v for k, v in (data.get('tried') or {}).items() if k in current or k in hot}
+    t = urgent_pick(items, tried)
     if t and t['target'] in names:                 # адрес и так в списке — его подпись и вид
         t = dict(names[t['target']], urgent=True)
-    t = t or pick(tgts, items)
+    t = t or pick(tgts, items, tried)
     if not t:
         return interval
     try:
@@ -344,13 +351,19 @@ def step(cfg, clients, data, probe_fn=None):
         if e.code in (401, 403):
             log('scan', f'токен не принят ({e.code}) — проверьте [rkn] token; повторю через 6 ч')
             return BACKOFF_MAX
+        tried[t['target']] = time.time()
+        raise
+    except Exception:
+        tried[t['target']] = time.time()
         raise
     data['backoff'] = 0
     s = summarize(raw, t.get('sni_only'))
     if not s['answered']:
         log('scan', f'{t["target"]}: ни один сканер не ответил')
+        tried[t['target']] = time.time()
         return interval
     ts = time.time()
+    tried.pop(t['target'], None)
     items[t['target']] = dict(s, name=t['name'], kind=t['kind'], ts=ts, since=since(items.get(t['target']), s, ts),
                               time=now().strftime('%Y-%m-%d %H:%M'))
     log('scan', ('вне очереди (не открывается из РФ) ' if t.get('urgent') else '')
@@ -380,7 +393,7 @@ def sleep(wait, data, stop=None):
     while time.time() < end and not (stop and stop.is_set()):
         if WAKE.wait(max(0.0, end - time.time())):
             WAKE.clear()
-            if not data.get('backoff') and urgent_pick(data.get('items') or {}):
+            if not data.get('backoff') and urgent_pick(data.get('items') or {}, data.get('tried')):
                 return
 
 

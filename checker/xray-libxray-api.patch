@@ -1,5 +1,5 @@
 diff --git a/subscription/parser.go b/subscription/parser.go
-index d5fcf49..93c6d5c 100644
+index f63731f..9eb85ae 100644
 --- a/subscription/parser.go
 +++ b/subscription/parser.go
 @@ -17,7 +17,7 @@ import (
@@ -32,7 +32,7 @@ index d5fcf49..93c6d5c 100644
  type libXrayResponse struct {
  	Success bool            `json:"success"`
  	Data    json.RawMessage `json:"data"`
-@@ -615,7 +629,7 @@ func parseProxyURI(line string) *models.ProxyConfig {
+@@ -616,7 +630,7 @@ func parseProxyURI(line string) *models.ProxyConfig {
  func (p *Parser) parseViaLibXray(cleanedData []byte, originalData map[string]*originalLinkData) []*models.ProxyConfig {
  	base64Data := base64.StdEncoding.EncodeToString(cleanedData)
  
@@ -41,7 +41,7 @@ index d5fcf49..93c6d5c 100644
  
  	resultBytes, err := base64.StdEncoding.DecodeString(resultBase64)
  	if err != nil {
-@@ -650,7 +664,7 @@ func (p *Parser) parseLineByLine(cleanedData []byte, originalData map[string]*or
+@@ -651,7 +665,7 @@ func (p *Parser) parseLineByLine(cleanedData []byte, originalData map[string]*or
  		}
  
  		lineBase64 := base64.StdEncoding.EncodeToString([]byte(line))
@@ -51,7 +51,7 @@ index d5fcf49..93c6d5c 100644
  		resultBytes, err := base64.StdEncoding.DecodeString(resultBase64)
  		if err != nil {
 diff --git a/xray/config_test.go b/xray/config_test.go
-index 16ae8b3..3a3e8d1 100644
+index 357e23a..6112ab1 100644
 --- a/xray/config_test.go
 +++ b/xray/config_test.go
 @@ -31,7 +31,7 @@ func TestExtractFailingOutboundTag(t *testing.T) {

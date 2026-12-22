@@ -1,6 +1,7 @@
 #!/bin/sh
 # Установка и обновление пробы из РФ.
 #   ./install.sh <IP сервера мониторинга> [порт пробы, по умолчанию 9115] [порт мониторинга, по умолчанию 9116]
+# При обновлении порты можно не указывать: остаются прежние, как и свои строки в .env.
 # Делает:
 #   - самоподписанный сертификат и пароль пробы (один раз; при обновлении остаются прежними);
 #   - запоминает ключ сертификата сервера мониторинга (связь только с ним);
@@ -11,8 +12,11 @@
 set -e
 cd "$(dirname "$0")"
 MON_IP="$1"
-PORT="${2:-9115}"
-MON_PORT="${3:-9116}"
+old() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1; }
+OLD_PORT="$(old PROBE_PORT)"
+OLD_MON_PORT="$(old MON_URL | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p')"
+PORT="${2:-${OLD_PORT:-9115}}"
+MON_PORT="${3:-${OLD_MON_PORT:-9116}}"
 XRAY_PORT=41000
 [ -n "$MON_IP" ] || { echo "Укажите IP сервера мониторинга: ./install.sh 1.2.3.4"; exit 1; }
 command -v docker >/dev/null || { echo "Нужен Docker"; exit 1; }
@@ -37,6 +41,7 @@ fi
 chmod 600 secret/tls.key secret/password
 PASS="$(cat secret/password)"
 HASH="$(docker run --rm httpd:2.4-alpine htpasswd -nbB rwmon "$PASS" | cut -d: -f2)"
+[ -n "$HASH" ] || { echo "Не удалось подготовить пароль пробы (образ httpd не скачался?). Запустите ещё раз."; exit 1; }
 
 cat > web.yml <<YML
 tls_server_config:
@@ -73,22 +78,26 @@ else
   fi
 fi
 
+OWN="$(grep -vE '^(PROBE_PORT|MON_URL|MON_PIN|CHECKER_XRAY_PORT)=' .env 2>/dev/null || true)"   # свои строки
 cat > .env <<ENV
 PROBE_PORT=$PORT
 MON_URL=https://$MON_IP:$MON_PORT
 MON_PIN=$PIN
 CHECKER_XRAY_PORT=$XRAY_PORT
 ENV
+[ -z "$OWN" ] || printf '%s\n' "$OWN" >> .env
 
 # порты Xray проверок не должны достаться исходящим соединениям
 RESERVED="$XRAY_PORT-$((XRAY_PORT + 999))"
 if ! grep -qs "$RESERVED" /etc/sysctl.d/90-rwmon-probe.conf; then
-  echo "net.ipv4.ip_local_reserved_ports = $RESERVED" > /etc/sysctl.d/90-rwmon-probe.conf
+  OTHER="$(cat /proc/sys/net/ipv4/ip_local_reserved_ports 2>/dev/null || true)"   # закреплённые другими
+  echo "net.ipv4.ip_local_reserved_ports = ${OTHER:+$OTHER,}$RESERVED" > /etc/sysctl.d/90-rwmon-probe.conf
   sysctl -q -p /etc/sysctl.d/90-rwmon-probe.conf
   echo "порты проверок $RESERVED закреплены"
 fi
 
-IMAGE="ghcr.io/3apa3a-3aho3a/rwmon-xray-checker:${CHECKER_TAG:-latest}"
+TAG="$(old CHECKER_TAG)"
+IMAGE="ghcr.io/3apa3a-3aho3a/rwmon-xray-checker:${CHECKER_TAG:-${TAG:-latest}}"
 if docker compose pull -q checker 2>/dev/null; then
   echo "образ проверки скачан"
 elif docker image inspect "$IMAGE" >/dev/null 2>&1; then
@@ -98,6 +107,7 @@ else
   docker compose build checker
 fi
 docker compose up -d --remove-orphans
+docker compose restart agent >/dev/null      # agent.sh подключён файлом: новую версию видно после перезапуска
 # новый сертификат blackbox подхватывает только при запуске
 [ "$NEW_CERT" = 1 ] && docker compose restart blackbox >/dev/null && echo "сертификат пробы обновлён"
 docker image prune -f --filter label=rwmon >/dev/null 2>&1 || true

@@ -1,6 +1,7 @@
 """Обращения к внешним сервисам: API панели, Prometheus, Telegram.
 Только стандартная библиотека Python — без лишних зависимостей."""
 import base64
+import http.client
 import json
 import socket
 import time
@@ -35,7 +36,7 @@ def _open(req, timeout):
         except urllib.error.HTTPError as e:
             body = e.read().decode('utf-8', 'replace')[:300]
             raise ApiError(f'{url} → HTTP {e.code}: {body}') from None
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as e:   # и обрыв посреди ответа
             if attempt == 1 and is_dns_error(e):
                 time.sleep(DNS_RETRY_DELAY)
                 continue

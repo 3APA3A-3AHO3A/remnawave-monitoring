@@ -71,6 +71,12 @@ def run_forever(cfg):
                 f'GeoCheck в {cfg.geocheck_time[0]:02d}:{cfg.geocheck_time[1]:02d}, '
                 f'сводка в {cfg.report_time[0]:02d}:{cfg.report_time[1]:02d} UTC')
 
+    def save():
+        try:
+            write_json(state_path, state)
+        except OSError as e:          # диск полон: перезапуск из-за этого повторял бы сводку
+            log('main', f'состояние не записалось: {e}')
+
     def task(key, fn):
         try:
             fn()
@@ -79,7 +85,7 @@ def run_forever(cfg):
         except Exception as e:
             log(key, f'ошибка: {e} — повторю через {RETRY_AFTER // 60} мин')
             state[key + '_retry'] = time.time() + RETRY_AFTER
-        write_json(state_path, state)
+        save()
 
     while True:
         if time.time() >= next_links:
@@ -101,7 +107,7 @@ def run_forever(cfg):
             except Exception as e:
                 log('rkn', f'ошибка: {e} — повторю через {RETRY_AFTER // 60} мин')
                 state['rkn_next'] = time.time() + RETRY_AFTER
-            write_json(state_path, state)
+            save()
         if due(state, 'report', cfg.report_time):
             today = now().strftime('%Y-%m-%d')
             parts = state.setdefault('report_parts', {})
